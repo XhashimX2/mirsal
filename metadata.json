@@ -1,0 +1,6 @@
+{
+  "name": "مرسال",
+  "description": "تطبيق محلي فائق السرعة لمشاركة الملفات والصور والرسائل بين الهاتف والكمبيوتر عبر الواي فاي أو نقطة الاتصال أو USB مع حفظ سجل المحادثات وتصدير APK.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

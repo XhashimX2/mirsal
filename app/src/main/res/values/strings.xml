@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">مرسال</string>
+    <string name="nav_chats">المحادثات</string>
+    <string name="nav_connect">الاتصال</string>
+    <string name="nav_export">التطبيق والملفات</string>
+    <string name="server_channel_name">خادم النقل المحلي</string>
+    <string name="server_channel_desc">يبقي خادم مشاركة الملفات والرسائل المحليه نشطاً في الخلفية</string>
+    <string name="server_notif_title">مرسال متصل وجاهز للنقل</string>
+    <string name="server_notif_stop">إيقاف الخادم</string>
+    <string name="action_send">إرسال</string>
+    <string name="action_copy">نسخ</string>
+    <string name="action_share">مشاركة</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_open">فتح</string>
+    <string name="pc_portal_title">بوابة الكمبيوتر (متصفح محلي)</string>
+    <string name="local_vault_title">محفوظاتي وملفاتي السريعة</string>
+    <string name="type_message_hint">اكتب رسالة أو الصق نصاً…</string>
+    <string name="search_chats_hint">ابحث في المحادثات والملفات…</string>
+    <string name="export_apk_title">تصدير ومشاركة التطبيق (APK)</string>
+</resources>

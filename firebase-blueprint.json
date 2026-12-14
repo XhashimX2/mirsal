@@ -1,0 +1,96 @@
+{
+  "entities": {
+    "CloudDevice": {
+      "title": "CloudDevice",
+      "description": "Registered device linked to the user's Mirsal cloud account for remote cross-device sync.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Human-readable device name."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["ANDROID", "WEB", "DESKTOP"],
+          "description": "Device platform identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "deviceName", "platform", "createdAt", "updatedAt"]
+    },
+    "CloudMessage": {
+      "title": "CloudMessage",
+      "description": "Asynchronous cloud message or attachment synced across devices regardless of location or online timing.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "senderDevice": {
+          "type": "string",
+          "description": "Name of the device that sent this message."
+        },
+        "msgType": {
+          "type": "string",
+          "enum": ["TEXT", "IMAGE", "FILE"],
+          "description": "Cloud message type."
+        },
+        "textContent": {
+          "type": "string",
+          "description": "Message text or caption."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Optional attachment filename."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Optional attachment MIME type."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Size of attachment in bytes (0 for text-only messages)."
+        },
+        "payloadBase64": {
+          "type": "string",
+          "description": "Optional base64-encoded small image or file payload stored safely within Firestore document limits."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "senderDevice", "msgType", "textContent", "fileSizeBytes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/CloudDevice" },
+      "description": "User-scoped registered devices for remote Mirsal cloud sync."
+    },
+    "/users/{userId}/cloud_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CloudMessage" },
+      "description": "User-scoped asynchronous messages and attachments synced across countries and devices."
+    }
+  }
+}
