@@ -51,10 +51,10 @@ abstract class AppDatabase : RoomDatabase() {
                 dao.upsertSession(
                     ChatSessionEntity(
                         id = SESSION_PC_PORTAL,
-                        title = "بوابة الكمبيوتر (متصفح محلي)",
-                        subtitle = "واي فاي • هوت سبوت • كيبل USB",
+                        title = "Local Device Portal",
+                        subtitle = "Wi-Fi • Hotspot • USB Cable",
                         transportMode = TransportMode.WIFI,
-                        lastMessagePreview = "افتح الرابط على متصفح الكمبيوتر لبدء المراسلة ونقل الملفات",
+                        lastMessagePreview = "Enable the local server in Settings to transfer large files offline",
                         lastMessageType = MessageType.TEXT,
                         lastTimestamp = now,
                         unreadCount = 0,
@@ -66,10 +66,10 @@ abstract class AppDatabase : RoomDatabase() {
                 dao.upsertSession(
                     ChatSessionEntity(
                         id = SESSION_LOCAL_VAULT,
-                        title = "محفوظاتي وملفاتي السريعة",
-                        subtitle = "ملاحظات محلية وملفات محفوظة",
+                        title = "Local Quick Vault",
+                        subtitle = "Offline notes & saved files",
                         transportMode = TransportMode.LOCAL,
-                        lastMessagePreview = "احفظ النصوص والصور والملفات هنا للوصول السريع",
+                        lastMessagePreview = "Keep offline notes, photos, and large files on this device",
                         lastMessageType = MessageType.TEXT,
                         lastTimestamp = now - 1000L,
                         unreadCount = 0,

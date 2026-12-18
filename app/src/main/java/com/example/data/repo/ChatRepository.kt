@@ -56,6 +56,36 @@ class ChatRepository(
     suspend fun getRecentMessages(sessionId: String, limit: Int = 100): List<ChatMessageEntity> =
         chatDao.getRecentMessages(sessionId, limit).asReversed()
 
+    suspend fun getAllSessionsOnce(): List<ChatSessionEntity> =
+        chatDao.getAllSessionsOnce()
+
+    suspend fun getAllMessagesOnce(): List<ChatMessageEntity> =
+        chatDao.getAllMessagesOnce()
+
+    suspend fun restoreLocalBackupData(
+        sessions: List<ChatSessionEntity>,
+        messages: List<ChatMessageEntity>
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        var sessionCount = 0
+        var msgCount = 0
+        sessions.forEach { session ->
+            chatDao.upsertSession(session)
+            sessionCount++
+        }
+        val existing = chatDao.getAllMessagesOnce()
+            .map { Triple(it.sessionId, it.timestamp, it.textContent + "|" + it.fileName.orEmpty()) }
+            .toHashSet()
+        messages.forEach { msg ->
+            val key = Triple(msg.sessionId, msg.timestamp, msg.textContent + "|" + msg.fileName.orEmpty())
+            if (key !in existing) {
+                chatDao.insertMessage(msg.copy(id = 0))
+                existing += key
+                msgCount++
+            }
+        }
+        sessionCount to msgCount
+    }
+
     suspend fun getMessagesSince(sessionId: String, sinceId: Long): List<ChatMessageEntity> =
         chatDao.getMessagesSince(sessionId, sinceId)
 
@@ -85,7 +115,7 @@ class ChatRepository(
             transportMode = transportMode,
             peerHost = peerHost,
             peerPort = peerPort,
-            lastMessagePreview = "جاهز للمراسلة ونقل الملفات",
+            lastMessagePreview = "Ready to send messages and files",
             lastTimestamp = System.currentTimeMillis()
         )
         chatDao.upsertSession(session)
@@ -95,7 +125,7 @@ class ChatRepository(
         sessionId: String,
         text: String,
         sender: String = MessageSender.ME,
-        senderName: String = "أنا",
+        senderName: String = "Me",
         incrementUnread: Boolean = false
     ): ChatMessageEntity {
         val trimmed = text.trim()
@@ -118,7 +148,7 @@ class ChatRepository(
         sessionId: String,
         uri: Uri,
         sender: String = MessageSender.ME,
-        senderName: String = "أنا",
+        senderName: String = "Me",
         caption: String = ""
     ): Result<ChatMessageEntity> = withContext(Dispatchers.IO) {
         runCatching {
@@ -133,7 +163,7 @@ class ChatRepository(
                 FileOutputStream(destFile).use { output ->
                     copiedBytes = copyStreamFast(input, output)
                 }
-            } ?: error("تعذر قراءة الملف المحدد")
+            } ?: error("Unable to read selected file")
 
             val elapsedSec = max((System.nanoTime() - startNanos) / 1_000_000_000.0, 0.001)
             val speedBps = (copiedBytes / elapsedSec).toLong()
@@ -156,9 +186,9 @@ class ChatRepository(
             )
             val id = chatDao.insertMessage(msg)
             val preview = when (msgType) {
-                MessageType.IMAGE -> "صورة: $rawName"
-                MessageType.APK -> "تطبيق APK: $rawName"
-                else -> "ملف: $rawName"
+                MessageType.IMAGE -> "Photo: $rawName"
+                MessageType.APK -> "APK: $rawName"
+                else -> "File: $rawName"
             }
             updateSessionPreview(sessionId, preview, msgType, now, sender == MessageSender.PEER)
             msg.copy(id = id)
@@ -195,9 +225,9 @@ class ChatRepository(
         )
         val id = chatDao.insertMessage(msg)
         val preview = when (msgType) {
-            MessageType.IMAGE -> "صورة: $fileName"
-            MessageType.APK -> "تطبيق APK: $fileName"
-            else -> "ملف: $fileName"
+            MessageType.IMAGE -> "Photo: $fileName"
+            MessageType.APK -> "APK: $fileName"
+            else -> "File: $fileName"
         }
         updateSessionPreview(sessionId, preview, msgType, now, sender == MessageSender.PEER)
         return msg.copy(id = id)
@@ -207,7 +237,7 @@ class ChatRepository(
         sessionId: String,
         apkSourcePath: String,
         apkFileName: String,
-        senderName: String = "أنا"
+        senderName: String = "Me"
     ): Result<ChatMessageEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val startNanos = System.nanoTime()
@@ -230,16 +260,62 @@ class ChatRepository(
                 speedBps = speedBps,
                 sender = MessageSender.ME,
                 senderName = senderName,
-                caption = "نسخة تطبيق مرسال للتثبيت على جهاز آخر"
+                caption = "Fast APK installer package"
             )
         }
     }
 
+    suspend fun sendTextAsFile(
+        sessionId: String,
+        text: String,
+        fileName: String,
+        mimeType: String,
+        sender: String = MessageSender.ME,
+        senderName: String = "Me"
+    ): Result<ChatMessageEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            val cleanName = fileName.trim().ifEmpty { "message.txt" }
+            val destFile = createUniqueMediaFile(cleanName)
+            FileOutputStream(destFile).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            saveStreamedFileMessage(
+                sessionId = sessionId,
+                fileName = cleanName,
+                mimeType = mimeType,
+                destFile = destFile,
+                fileSize = bytes.size.toLong(),
+                speedBps = 0L,
+                sender = sender,
+                senderName = senderName,
+                caption = ""
+            )
+        }
+    }
+
+    suspend fun editMessageText(message: ChatMessageEntity, newText: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = newText.trim()
+        if (clean.isEmpty()) return@withContext false
+        chatDao.updateMessageText(message.id, clean)
+        val latest = chatDao.getRecentMessages(message.sessionId, 1).firstOrNull()
+        if (latest?.id == message.id) {
+            val session = chatDao.getSessionById(message.sessionId)
+            if (session != null) {
+                chatDao.upsertSession(
+                    session.copy(lastMessagePreview = clean.take(300))
+                )
+            }
+        }
+        true
+    }
+
     suspend fun saveFileToPublicDownloads(message: ChatMessageEntity): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val path = message.localFilePath ?: error("الملف غير موجود محلياً")
+            val path = message.localFilePath ?: error("File is not available locally")
             val source = File(path)
-            if (!source.exists()) error("تعذر العثور على الملف")
+            if (!source.exists()) error("File not found")
             val name = message.fileName ?: source.name
             val mime = message.mimeType ?: "application/octet-stream"
 
@@ -247,12 +323,12 @@ class ChatRepository(
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Mirsal")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Fast")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
                 val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: error("تعذر إنشاء الملف في مجلد التنزيلات")
+                    ?: error("Unable to create file in Downloads")
                 resolver.openOutputStream(itemUri)?.use { out ->
                     FileInputStream(source).use { input ->
                         copyStreamFast(input, out)
@@ -261,11 +337,11 @@ class ChatRepository(
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(itemUri, values, null, null)
-                "Downloads/Mirsal/$name"
+                "Downloads/Fast/$name"
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "Mirsal"
+                    "Fast"
                 ).apply { mkdirs() }
                 val dest = File(dir, name)
                 FileInputStream(source).use { input ->
@@ -295,7 +371,7 @@ class ChatRepository(
         if (existing != null) {
             chatDao.upsertSession(
                 existing.copy(
-                    lastMessagePreview = "تم مسح سجل المحادثة",
+                    lastMessagePreview = "Chat history cleared",
                     lastMessageType = MessageType.TEXT,
                     lastTimestamp = System.currentTimeMillis(),
                     unreadCount = 0
@@ -338,8 +414,8 @@ class ChatRepository(
             chatDao.upsertSession(
                 ChatSessionEntity(
                     id = sessionId,
-                    title = if (sessionId == AppDatabase.SESSION_PC_PORTAL) "بوابة الكمبيوتر (متصفح محلي)" else sessionId,
-                    subtitle = "جلسة محلية",
+                    title = if (sessionId == AppDatabase.SESSION_PC_PORTAL) "Local Device Portal" else sessionId,
+                    subtitle = "Local session",
                     transportMode = TransportMode.WIFI,
                     lastMessagePreview = preview,
                     lastMessageType = type,

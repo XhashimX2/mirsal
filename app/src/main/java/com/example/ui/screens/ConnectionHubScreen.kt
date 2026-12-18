@@ -1,14 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,26 +14,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,15 +44,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -73,37 +66,66 @@ import com.example.network.NetworkSnapshot
 import com.example.ui.components.ServerStatusPill
 import com.example.ui.components.copyTextToClipboard
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalObsidianPalette
 import com.example.ui.theme.StatusInfo
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionHubScreen(
     networkSnapshot: NetworkSnapshot,
     serverState: LocalServerState,
     discoveredPeers: List<DiscoveredPeer>,
     isScanning: Boolean,
+    onBack: (() -> Unit)? = null,
     onToggleServer: () -> Unit,
     onRefreshNetwork: () -> Unit,
     onOpenPeer: (DiscoveredPeer) -> Unit,
+    onOpenFolderSync: () -> Unit,
     onOpenWifiSettings: () -> Intent,
     onOpenTetheringSettings: () -> Intent,
-    onExportVpnScript: (Uri, Boolean) -> Unit,
-    onShareVpnScript: (Boolean, (Intent) -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val palette = LocalObsidianPalette.current
     val port = serverState.port
 
-    var pendingIsWindows by remember { mutableStateOf(true) }
-    val saveScriptLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        uri?.let { onExportVpnScript(it, pendingIsWindows) }
-    }
-
-    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = palette.bar,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
+                title = {
+                    Column {
+                        Text("Local Connection Hub", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Offline Wi-Fi, Hotspot & USB transfer options",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefreshNetwork, modifier = Modifier.testTag("refresh_network_button")) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh network")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -112,49 +134,20 @@ fun ConnectionHubScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "طرق الاتصال المحلية",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "اختر الواي فاي المنزلي أو نقطة الاتصال أو USB",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = onRefreshNetwork,
-                        modifier = Modifier.testTag("refresh_network_button")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "تحديث الشبكة")
-                    }
-                }
-            }
-
-            // Hero + Server Control Card
-            item {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.bar),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Image(
                             painter = painterResource(id = R.drawable.img_local_bridge),
-                            contentDescription = "الجسر المحلي بين الهاتف والكمبيوتر",
+                            contentDescription = "Local transfer bridge",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(145.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
@@ -164,32 +157,17 @@ fun ConnectionHubScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "خادم مرسال المحلي",
-                                        style = MaterialTheme.typography.titleLarge
-                                    )
+                                    Text("Local Server", style = MaterialTheme.typography.titleLarge)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    ServerStatusPill(
-                                        isRunning = serverState.isRunning,
-                                        port = serverState.port
-                                    )
+                                    ServerStatusPill(isRunning = serverState.isRunning, port = serverState.port)
                                 }
                                 val speedStr = ChatRepository.formatSpeed(serverState.lastTransferSpeedBps)
                                 if (speedStr.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Filled.Speed,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Icon(Icons.Filled.Speed, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "آخر سرعة نقل مسجلة: $speedStr",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                        Text("Last speed: $speedStr", style = MaterialTheme.typography.labelMedium, color = palette.accent)
                                     }
                                 }
                             }
@@ -199,33 +177,36 @@ fun ConnectionHubScreen(
                                 modifier = Modifier.testTag("server_power_switch")
                             )
                         }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onOpenFolderSync,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hub_open_folder_sync_button")
+                        ) {
+                            Icon(Icons.Filled.Sync, null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Local Folder Sync Manager", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
 
-            // 0. VPN Safe Mode Card
             item {
-                val localhostUrl = "http://127.0.0.1:$port"
+                val localhostEndpoint = "127.0.0.1:$port"
                 Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.bar),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("vpn_safe_mode_card")
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        StatusInfo.copy(alpha = 0.12f),
-                                        MaterialTheme.colorScheme.surface
-                                    )
-                                )
-                            )
-                            .padding(16.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -233,30 +214,15 @@ fun ConnectionHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Shield,
-                                    contentDescription = null,
-                                    tint = StatusInfo,
-                                    modifier = Modifier.size(26.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Shield, contentDescription = null, tint = StatusInfo, modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "وضع الاتصال الآمن مع VPN",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("VPN-Safe Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (networkSnapshot.isPhoneVpnActive) {
-                                Surface(
-                                    color = StatusWarning.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
+                                Surface(color = StatusWarning.copy(alpha = 0.18f), shape = RoundedCornerShape(50)) {
                                     Text(
-                                        text = "VPN نشط بالهاتف",
+                                        text = "Phone VPN Active",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = StatusWarning,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -269,9 +235,9 @@ fun ConnectionHubScreen(
                             val ignored = networkSnapshot.ignoredVpnInterfaces.joinToString(", ")
                             Text(
                                 text = if (ignored.isNotEmpty()) {
-                                    "تم رصد VPN على هاتفك وتجاهل واجهات ($ignored) تلقائياً للحفاظ على دقة عنوان Wi-Fi و Hotspot."
+                                    "VPN interfaces ($ignored) are ignored automatically so Wi-Fi and Hotspot IPs remain accurate."
                                 } else {
-                                    "تم رصد VPN على هاتفك — يواصل التطبيق استخدام واجهات الشبكة المحلية الحقيقية فقط."
+                                    "Phone VPN detected — Fast uses real LAN interfaces only."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StatusSuccess
@@ -279,13 +245,13 @@ fun ConnectionHubScreen(
                         }
 
                         Text(
-                            text = "عند تشغيل VPN على الكمبيوتر، قد يمنع كروم فتح عناوين 192.168.x.x. الحل الأسرع والأضمن هو التوصيل بكيبل USB واستخدام رابط Localhost التالي (لا يمر عبر أي VPN):",
+                            text = "If a desktop VPN blocks LAN traffic, use USB ADB forwarding with localhost:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            color = palette.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -295,146 +261,85 @@ fun ConnectionHubScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = localhostUrl,
+                                    text = localhostEndpoint,
                                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
                                     color = StatusInfo,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
                                     onClick = {
-                                        copyTextToClipboard(context, "Mirsal Localhost URL", localhostUrl)
-                                        onShowMessage("تم نسخ رابط Localhost الآمن مع VPN")
+                                        copyTextToClipboard(context, "Fast Localhost", "127.0.0.1")
+                                        onShowMessage("Copied localhost (127.0.0.1)")
                                     },
                                     modifier = Modifier.testTag("copy_localhost_vpn_button")
                                 ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ رابط Localhost")
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy 127.0.0.1")
                                 }
                             }
                         }
-
-                        Text(
-                            text = "ملف تشغيل بضغطة واحدة للكمبيوتر: صدّر هذا الملف مرة واحدة إلى سطح المكتب؛ عند وصل الكيبل والضغط عليه يفتح كروم فوراً على $localhostUrl بدون كتابة أي أوامر:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    pendingIsWindows = true
-                                    saveScriptLauncher.launch("Mirsal-VPN-Bypass.bat")
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("export_vpn_bat_button")
-                            ) {
-                                Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("حفظ .bat (Windows)")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onShareVpnScript(true) { intent ->
-                                        context.startActivity(Intent.createChooser(intent, "مشاركة أداة تخطي VPN"))
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("share_vpn_bat_button")
-                            ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("إرسال للكمبيوتر")
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    pendingIsWindows = false
-                                    saveScriptLauncher.launch("Mirsal-VPN-Bypass.sh")
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("نسخة Mac / Linux (.sh)")
-                            }
-                        }
-
-                        Text(
-                            text = "💡 للاتصال عبر Wi-Fi مع بقاء VPN الكمبيوتر شغالاً: فعّل خيار «Allow LAN Traffic / السماح بالشبكة المحلية» داخل إعدادات برنامج VPN.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
 
-            // 1. Home Wi-Fi Mode
             item {
-                val wifiUrl = networkSnapshot.wifiIp?.let { "http://$it:$port" }
+                val wifiIp = networkSnapshot.wifiIp
+                val wifiDisplay = wifiIp?.let { "$it  (Port: $port)" }
                 TransportOptionCard(
-                    title = "1. الواي فاي المنزلي (Home Wi-Fi)",
-                    subtitle = "الأسرع للمنزل والمكتب: صل الهاتف والكمبيوتر بنفس الراوتر ثم افتح الرابط في المتصفح.",
+                    title = "1. Home Wi-Fi",
+                    subtitle = "Connect both devices to the same router and use the IP below.",
                     icon = Icons.Filled.Wifi,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    endpointValue = wifiUrl,
-                    unavailableHint = "غير متصل بشبكة Wi-Fi حالياً",
-                    actionLabel = "إعدادات Wi-Fi",
-                    onActionClick = {
-                        runCatching { context.startActivity(onOpenWifiSettings()) }
-                    },
-                    onCopyClick = { url ->
-                        copyTextToClipboard(context, "Wi-Fi URL", url)
-                        onShowMessage("تم نسخ رابط Wi-Fi")
-                    },
-                    onShareClick = { url ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, url)
+                    accentColor = palette.accent,
+                    endpointValue = wifiDisplay,
+                    unavailableHint = "Not connected to Wi-Fi",
+                    actionLabel = "Wi-Fi Settings",
+                    onActionClick = { runCatching { context.startActivity(onOpenWifiSettings()) } },
+                    onCopyClick = {
+                        if (wifiIp != null) {
+                            copyTextToClipboard(context, "Wi-Fi IP", wifiIp)
+                            onShowMessage("Copied Wi-Fi IP: $wifiIp")
                         }
-                        context.startActivity(Intent.createChooser(intent, "مشاركة رابط مرسال"))
+                    },
+                    onShareClick = wifiIp?.let { ip ->
+                        {
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Fast Host: $ip\nPort: $port")
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Share local connection"))
+                        }
                     }
                 )
             }
 
-            // 2. Hotspot Mode
             item {
-                val hotspotUrl = networkSnapshot.hotspotIp?.let { "http://$it:$port" }
+                val hotspotIp = networkSnapshot.hotspotIp
+                val hotspotDisplay = hotspotIp?.let { "$it  (Port: $port)" }
                 TransportOptionCard(
-                    title = "2. نقطة الاتصال (Hotspot / هوت سبوت)",
-                    subtitle = "مثالي عند عدم توفر راوتر: شغّل نقطة الاتصال من هاتفك، اربط الكمبيوتر بها، وافتح الرابط.",
+                    title = "2. Mobile Hotspot",
+                    subtitle = "Enable your phone Hotspot and connect the other device directly.",
                     icon = Icons.Filled.WifiTethering,
                     accentColor = StatusSuccess,
-                    endpointValue = hotspotUrl,
-                    unavailableHint = "نقطة الاتصال غير مفعّلة (الافتراضي غالباً 192.168.43.1:$port)",
-                    actionLabel = "فتح إعدادات نقطة الاتصال",
-                    onActionClick = {
-                        runCatching { context.startActivity(onOpenTetheringSettings()) }
-                    },
-                    onCopyClick = { url ->
-                        copyTextToClipboard(context, "Hotspot URL", url)
-                        onShowMessage("تم نسخ رابط نقطة الاتصال")
+                    endpointValue = hotspotDisplay,
+                    unavailableHint = "Hotspot inactive (usually 192.168.43.1:$port)",
+                    actionLabel = "Hotspot Settings",
+                    onActionClick = { runCatching { context.startActivity(onOpenTetheringSettings()) } },
+                    onCopyClick = {
+                        if (hotspotIp != null) {
+                            copyTextToClipboard(context, "Hotspot IP", hotspotIp)
+                            onShowMessage("Copied Hotspot IP: $hotspotIp")
+                        }
                     },
                     onShareClick = null
                 )
             }
 
-            // 3. USB Cable Mode (Tethering + ADB Tunnel)
             item {
-                val usbUrl = networkSnapshot.usbIp?.let { "http://$it:$port" }
+                val usbIp = networkSnapshot.usbIp
+                val usbDisplay = usbIp?.let { "$it  (Port: $port)" }
                 val adbCmd = "adb forward tcp:$port tcp:$port"
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.bar),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -442,26 +347,12 @@ fun ConnectionHubScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Filled.Usb,
-                                contentDescription = null,
-                                tint = StatusInfo,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Icon(Icons.Filled.Usb, contentDescription = null, tint = StatusInfo, modifier = Modifier.size(24.dp))
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "3. كيبل USB (ربط مباشر بدون واي فاي)",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            Text("3. USB Cable (Tethering / ADB)", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(
-                            text = "الخيار أ: فعّل «ربط USB» من إعدادات الشبكة بالهاتف بعد توصيل الكيبل.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            color = palette.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -471,30 +362,24 @@ fun ConnectionHubScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = usbUrl ?: "في انتظار تفعيل ربط USB...",
+                                    text = usbDisplay ?: "Waiting for USB tethering…",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
-                                    color = if (usbUrl != null) StatusInfo else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (usbDisplay != null) StatusInfo else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (usbUrl != null) {
+                                if (usbIp != null) {
                                     IconButton(onClick = {
-                                        copyTextToClipboard(context, "USB URL", usbUrl)
-                                        onShowMessage("تم نسخ رابط USB")
+                                        copyTextToClipboard(context, "USB IP", usbIp)
+                                        onShowMessage("Copied USB IP: $usbIp")
                                     }) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ")
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
                                     }
                                 }
                             }
                         }
 
-                        Text(
-                            text = "الخيار ب (نفق ADB عبر الكيبل): نفّذ الأمر التالي على الكمبيوتر ثم افتح http://localhost:$port",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            color = palette.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -511,35 +396,31 @@ fun ConnectionHubScreen(
                                 IconButton(
                                     onClick = {
                                         copyTextToClipboard(context, "ADB Command", adbCmd)
-                                        onShowMessage("تم نسخ أمر ADB")
+                                        onShowMessage("Copied ADB command")
                                     },
                                     modifier = Modifier.testTag("copy_adb_button")
                                 ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ أمر ADB")
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy ADB command")
                                 }
                             }
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                runCatching { context.startActivity(onOpenTetheringSettings()) }
-                            },
+                            onClick = { runCatching { context.startActivity(onOpenTetheringSettings()) } },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("فتح إعدادات ربط USB ونقطة الاتصال")
+                            Text("Open USB & Tethering Settings")
                         }
                     }
                 }
             }
 
-            // 4. Nearby Mirsal Android Devices
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = palette.bar),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -552,29 +433,17 @@ fun ConnectionHubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Filled.Devices,
-                                    contentDescription = null,
-                                    tint = StatusWarning,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                                Icon(Icons.Filled.Devices, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "4. أجهزة مرسال القريبة (هاتف ↔ هاتف)",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                Text("4. Nearby Fast Phones", style = MaterialTheme.typography.titleMedium)
                             }
-                            FilledTonalButton(
-                                onClick = onRefreshNetwork,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                            ) {
-                                Text(if (isScanning) "جاري البحث…" else "بحث")
+                            FilledTonalButton(onClick = onRefreshNetwork, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                Text(if (isScanning) "Scanning…" else "Scan")
                             }
                         }
-
                         if (discoveredPeers.isEmpty()) {
                             Text(
-                                text = "افتح تطبيق مرسال على هاتف آخر متصل بنفس الواي فاي أو نقطة الاتصال ليظهر هنا تلقائياً.",
+                                text = "Open Fast with Local Server active on another phone on the same Wi-Fi or Hotspot to see it here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -586,7 +455,7 @@ fun ConnectionHubScreen(
             items(discoveredPeers, key = { it.sessionId }) { peer ->
                 Card(
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                    colors = CardDefaults.cardColors(containerColor = palette.surfaceVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenPeer(peer) }
@@ -598,14 +467,10 @@ fun ConnectionHubScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(text = peer.displayName, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "${peer.host}:${peer.port}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text(text = "${peer.host}:${peer.port}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Button(onClick = { onOpenPeer(peer) }) {
-                            Text("فتح المحادثة")
+                            Text("Open")
                         }
                     }
                 }
@@ -629,10 +494,10 @@ private fun TransportOptionCard(
     onCopyClick: (String) -> Unit,
     onShareClick: ((String) -> Unit)?
 ) {
+    val palette = LocalObsidianPalette.current
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.bar),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -640,18 +505,13 @@ private fun TransportOptionCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(26.dp))
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(24.dp))
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(text = title, style = MaterialTheme.typography.titleMedium)
             }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                color = palette.surfaceVariant,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -671,22 +531,18 @@ private fun TransportOptionCard(
                     if (endpointValue != null) {
                         Row {
                             IconButton(onClick = { onCopyClick(endpointValue) }) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ")
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
                             }
                             if (onShareClick != null) {
                                 IconButton(onClick = { onShareClick(endpointValue) }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "مشاركة")
+                                    Icon(Icons.Filled.Share, contentDescription = "Share")
                                 }
                             }
                         }
                     }
                 }
             }
-
-            OutlinedButton(
-                onClick = onActionClick,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            OutlinedButton(onClick = onActionClick, modifier = Modifier.fillMaxWidth()) {
                 Text(actionLabel)
             }
         }

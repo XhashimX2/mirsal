@@ -64,7 +64,7 @@ class LocalServerService : Service() {
         }
 
         val port = intent?.getIntExtra(EXTRA_PORT, 8080) ?: 8080
-        val deviceName = intent?.getStringExtra(EXTRA_DEVICE_NAME) ?: "مرسال"
+        val deviceName = intent?.getStringExtra(EXTRA_DEVICE_NAME) ?: "Mirsal"
 
         app.networkMonitor.refresh()
         app.httpServer.start(port, deviceName)
@@ -108,7 +108,7 @@ class LocalServerService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.server_notif_title))
-            .setContentText("متاح محلياً على: $urlText")
+            .setContentText("Listening locally on $urlText")
             .setOngoing(true)
             .setContentIntent(openPending)
             .addAction(0, getString(R.string.server_notif_stop), stopPending)

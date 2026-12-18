@@ -5,92 +5,95 @@
       "description": "Registered device linked to the user's Mirsal cloud account for remote cross-device sync.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "deviceName": {
-          "type": "string",
-          "description": "Human-readable device name."
-        },
-        "platform": {
-          "type": "string",
-          "enum": ["ANDROID", "WEB", "DESKTOP"],
-          "description": "Device platform identifier."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "deviceName": { "type": "string", "description": "Human-readable device name." },
+        "platform": { "type": "string", "enum": ["ANDROID", "WEB", "DESKTOP"], "description": "Device platform identifier." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "deviceName", "platform", "createdAt", "updatedAt"]
     },
-    "CloudMessage": {
-      "title": "CloudMessage",
-      "description": "Asynchronous cloud message or attachment synced across devices regardless of location or online timing.",
+    "CloudChat": {
+      "title": "CloudChat",
+      "description": "WhatsApp-style cloud chat thread synced across the user's signed-in devices.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "senderDevice": {
-          "type": "string",
-          "description": "Name of the device that sent this message."
-        },
-        "msgType": {
-          "type": "string",
-          "enum": ["TEXT", "IMAGE", "FILE"],
-          "description": "Cloud message type."
-        },
-        "textContent": {
-          "type": "string",
-          "description": "Message text or caption."
-        },
-        "fileName": {
-          "type": "string",
-          "description": "Optional attachment filename."
-        },
-        "mimeType": {
-          "type": "string",
-          "description": "Optional attachment MIME type."
-        },
-        "fileSizeBytes": {
-          "type": "integer",
-          "description": "Size of attachment in bytes (0 for text-only messages)."
-        },
-        "payloadBase64": {
-          "type": "string",
-          "description": "Optional base64-encoded small image or file payload stored safely within Firestore document limits."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Chat thread title." },
+        "subtitle": { "type": "string", "description": "Optional subtitle or description." },
+        "pinned": { "type": "boolean", "description": "Whether the chat is pinned to the top." },
+        "muted": { "type": "boolean", "description": "Whether notifications are muted for this chat." },
+        "archived": { "type": "boolean", "description": "Whether the chat is archived." },
+        "lastMessagePreview": { "type": "string", "description": "Preview text of the latest message." },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "FILE"], "description": "Type of the latest message." },
+        "lastSenderDevice": { "type": "string", "description": "Device that sent the latest message." },
+        "unreadCount": { "type": "integer", "description": "Unread message count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
-      "required": ["userId", "senderDevice", "msgType", "textContent", "fileSizeBytes", "createdAt", "updatedAt"]
+      "required": [
+        "userId", "title", "subtitle", "pinned", "muted", "archived",
+        "lastMessagePreview", "lastMessageType", "lastSenderDevice", "unreadCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CloudMessage": {
+      "title": "CloudMessage",
+      "description": "Asynchronous cloud message or attachment scoped to a CloudChat thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "chatId": { "type": "string", "description": "Parent CloudChat document ID." },
+        "senderDevice": { "type": "string", "description": "Name of the device that sent this message." },
+        "senderDeviceId": { "type": "string", "description": "Stable ID of the device that sent this message." },
+        "msgType": { "type": "string", "enum": ["TEXT", "IMAGE", "FILE"], "description": "Cloud message type." },
+        "textContent": { "type": "string", "description": "Message text or caption." },
+        "fileName": { "type": "string", "description": "Optional attachment filename." },
+        "mimeType": { "type": "string", "description": "Optional attachment MIME type." },
+        "fileSizeBytes": { "type": "integer", "description": "Size of attachment in bytes." },
+        "payloadBase64": { "type": "string", "description": "Optional base64-encoded small image or file payload." },
+        "replyToId": { "type": "string", "description": "Optional quoted message ID." },
+        "replyToText": { "type": "string", "description": "Optional quoted message preview." },
+        "replyToDevice": { "type": "string", "description": "Optional quoted message sender device." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "chatId", "senderDevice", "msgType", "textContent", "fileSizeBytes", "createdAt", "updatedAt"]
+    },
+    "CloudCall": {
+      "title": "CloudCall",
+      "description": "Ring-only cross-device call alert without audio streaming.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "chatId": { "type": "string", "description": "Associated CloudChat document ID." },
+        "chatTitle": { "type": "string", "description": "Display title for the ring alert." },
+        "callerDevice": { "type": "string", "description": "Name of the calling device." },
+        "callerDeviceId": { "type": "string", "description": "Stable ID of the calling device." },
+        "responderDevice": { "type": "string", "description": "Optional name of device that acknowledged or declined." },
+        "status": { "type": "string", "enum": ["RINGING", "ACKNOWLEDGED", "DECLINED", "MISSED", "ENDED"], "description": "Current ring state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "chatId", "chatTitle", "callerDevice", "callerDeviceId", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}/devices/{deviceId}": {
       "schema": { "$ref": "#/entities/CloudDevice" },
-      "description": "User-scoped registered devices for remote Mirsal cloud sync."
+      "description": "User-scoped registered devices for Mirsal cloud sync."
+    },
+    "/users/{userId}/cloud_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/CloudChat" },
+      "description": "User-scoped cloud chat threads synced across devices."
     },
     "/users/{userId}/cloud_messages/{messageId}": {
       "schema": { "$ref": "#/entities/CloudMessage" },
-      "description": "User-scoped asynchronous messages and attachments synced across countries and devices."
+      "description": "User-scoped cloud messages and attachments belonging to cloud chats."
+    },
+    "/users/{userId}/cloud_calls/{callId}": {
+      "schema": { "$ref": "#/entities/CloudCall" },
+      "description": "User-scoped ring-only call alerts and call log."
     }
   }
 }

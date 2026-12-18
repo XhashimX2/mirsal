@@ -24,7 +24,7 @@ class ExampleRobolectricTest {
     fun `app name matches localized string`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("مرسال", appName)
+        assertEquals("Fast", appName)
     }
 
     @Test
@@ -53,8 +53,38 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `chat repository edits messages from any sender and packages text as file`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repo = ChatRepository(context, db.chatDao())
+        AppDatabase.seedDefaultWorkspaces(db.chatDao())
+
+        val incoming = repo.sendTextMessage(
+            sessionId = AppDatabase.SESSION_PC_PORTAL,
+            text = "Original incoming text",
+            sender = MessageSender.PEER,
+            senderName = "Other Phone"
+        )
+        assertTrue(repo.editMessageText(incoming, "Edited incoming text"))
+
+        val fileRes = repo.sendTextAsFile(
+            sessionId = AppDatabase.SESSION_PC_PORTAL,
+            text = "{\"fast\":true}",
+            fileName = "payload.json",
+            mimeType = "application/json"
+        )
+        assertTrue(fileRes.isSuccess)
+        val msgs = repo.observeMessages(AppDatabase.SESSION_PC_PORTAL).first()
+        assertTrue(msgs.any { it.id == incoming.id && it.textContent == "Edited incoming text" })
+        assertTrue(msgs.any { it.type == MessageType.FILE && it.fileName == "payload.json" })
+        db.close()
+    }
+
+    @Test
     fun `file classification and formatting helpers work`() {
-        assertEquals(MessageType.APK, ChatRepository.classifyMessageType("Mirsal_v1.0.apk", null))
+        assertEquals(MessageType.APK, ChatRepository.classifyMessageType("Fast_v1.0.apk", null))
         assertEquals(MessageType.IMAGE, ChatRepository.classifyMessageType("photo.jpg", "image/jpeg"))
         assertEquals(MessageType.FILE, ChatRepository.classifyMessageType("report.pdf", "application/pdf"))
         assertEquals("1.00 MB", ChatRepository.formatFileSize(1024L * 1024L))

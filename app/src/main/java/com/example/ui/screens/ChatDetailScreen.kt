@@ -5,10 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,9 +40,11 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
@@ -73,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -92,16 +97,19 @@ import com.example.data.db.ChatSessionEntity
 import com.example.data.db.MessageSender
 import com.example.data.db.MessageType
 import com.example.data.repo.ChatRepository
+import com.example.ui.components.BidiText
+import com.example.ui.components.BidiTextHelper
+import com.example.ui.components.EditMessageDialog
+import com.example.ui.components.MarkdownMessageView
+import com.example.ui.components.SendAsFileDialog
 import com.example.ui.components.SessionAvatar
+import com.example.ui.components.TextFileHelper
+import com.example.ui.components.TextFileViewerDialog
 import com.example.ui.components.copyTextToClipboard
+import com.example.ui.components.dayBucketKey
 import com.example.ui.components.formatClockOnly
-import com.example.ui.theme.DarkChatCanvas
-import com.example.ui.theme.DarkIncomingBubble
-import com.example.ui.theme.DarkOutgoingBubble
-import com.example.ui.theme.LightChatCanvas
-import com.example.ui.theme.LightIncomingBubble
-import com.example.ui.theme.LightOutgoingBubble
-import com.example.ui.theme.ThemeMode
+import com.example.ui.components.formatDayBanner
+import com.example.ui.theme.LocalObsidianPalette
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,12 +117,14 @@ import java.io.File
 fun ChatDetailScreen(
     session: ChatSessionEntity?,
     messages: List<ChatMessageEntity>,
-    themeMode: ThemeMode,
+    markdownEnabled: Boolean,
     apkExporter: ApkExporter,
     onBack: () -> Unit,
     onSendText: (String) -> Unit,
+    onSendTextAsFile: (text: String, fileName: String, mimeType: String) -> Unit,
     onSendUri: (android.net.Uri) -> Unit,
     onSendSelfApk: () -> Unit,
+    onEditMessage: (ChatMessageEntity, String) -> Unit,
     onSaveToDownloads: (ChatMessageEntity) -> Unit,
     onDeleteMessage: (ChatMessageEntity) -> Unit,
     onClearHistory: () -> Unit,
@@ -123,38 +133,29 @@ fun ChatDetailScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val palette = LocalObsidianPalette.current
     var inputText by remember { mutableStateOf("") }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showSendAsFileDialog by remember { mutableStateOf(false) }
+    var editingMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
     var previewImageMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
+    var viewingTextFileMessage by remember { mutableStateOf<ChatMessageEntity?>(null) }
 
     val listState = rememberLazyListState()
 
-    val isDark = when (themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-    }
-    val canvasColor = if (isDark) DarkChatCanvas else LightChatCanvas
-
-    // Zero-permission Photo Picker (single & multiple)
     val singleMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        uri?.let(onSendUri)
-    }
+    ) { uri -> uri?.let(onSendUri) }
+
     val multiMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10)
-    ) { uris ->
-        uris.forEach(onSendUri)
-    }
-    // Zero-permission SAF Document Picker for any file type
+    ) { uris -> uris.forEach(onSendUri) }
+
     val documentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        uris.forEach(onSendUri)
-    }
+    ) { uris -> uris.forEach(onSendUri) }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -163,17 +164,16 @@ fun ChatDetailScreen(
     }
 
     Scaffold(
+        containerColor = palette.canvas,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = palette.bar,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 title = {
@@ -187,14 +187,14 @@ fun ChatDetailScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                         }
                         Column {
-                            Text(
-                                text = session?.title ?: "محادثة محلية",
+                            BidiText(
+                                text = session?.title ?: "Local Session",
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = session?.subtitle ?: "متصل محلياً",
+                                text = session?.subtitle ?: "Offline local storage",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -209,14 +209,14 @@ fun ChatDetailScreen(
                             onClick = { showOverflowMenu = true },
                             modifier = Modifier.testTag("chat_menu_button")
                         ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "خيارات المحادثة")
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("إرسال نسخة التطبيق APK") },
+                                text = { Text("Send Fast APK") },
                                 leadingIcon = { Icon(Icons.Filled.Android, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
@@ -224,7 +224,7 @@ fun ChatDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("مسح سجل المحادثة") },
+                                text = { Text("Clear chat history") },
                                 leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
@@ -238,8 +238,7 @@ fun ChatDetailScreen(
         },
         bottomBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                color = palette.canvas,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -248,77 +247,122 @@ fun ChatDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    IconButton(
-                        onClick = { showAttachSheet = true },
-                        modifier = Modifier.testTag("attach_button")
+                    Surface(
+                        color = palette.surfaceVariant,
+                        shape = RoundedCornerShape(26.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            Icons.Filled.AttachFile,
-                            contentDescription = "إرفاق ملف",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            singleMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = { Text("Message", maxLines = 1) },
+                                maxLines = 4,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("message_input")
                             )
-                        },
-                        modifier = Modifier.testTag("quick_photo_button")
-                    ) {
-                        Icon(
-                            Icons.Filled.PhotoLibrary,
-                            contentDescription = "اختيار صورة",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                            if (inputText.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        val cleanText = BidiTextHelper.stripBidiControls(inputText)
+                                        val fileName = TextFileHelper.suggestedFileNameForText(cleanText)
+                                        val mime = TextFileHelper.mimeForExtension(TextFileHelper.extensionOf(fileName))
+                                        onSendTextAsFile(cleanText, fileName, mime)
+                                        inputText = ""
+                                    },
+                                    modifier = Modifier.testTag("local_send_as_file_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.NoteAdd,
+                                        contentDescription = "Send message as file",
+                                        tint = palette.accent
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showAttachSheet = true },
+                                modifier = Modifier.testTag("attach_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.AttachFile,
+                                    contentDescription = "Attach file",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    singleMediaLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("quick_photo_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.PhotoLibrary,
+                                    contentDescription = "Pick photo",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
-
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("اكتب رسالة…", maxLines = 1) },
-                        maxLines = 4,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("message_input")
-                    )
 
                     Spacer(modifier = Modifier.width(6.dp))
 
                     FilledIconButton(
                         onClick = {
                             if (inputText.isNotBlank()) {
-                                onSendText(inputText)
+                                onSendText(BidiTextHelper.stripBidiControls(inputText))
                                 inputText = ""
                             }
                         },
                         enabled = inputText.isNotBlank(),
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
                         ),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(50.dp)
                             .testTag("send_message_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال")
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
                     }
                 }
             }
         }
     ) { innerPadding ->
+        val patternColor = palette.wallpaperPattern
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(canvasColor)
+                .background(palette.canvas)
+                .drawBehind {
+                    val step = 28.dp.toPx()
+                    val r = 1.4.dp.toPx()
+                    var y = step / 2f
+                    var row = 0
+                    while (y < size.height) {
+                        var x = if (row % 2 == 0) step / 2f else step
+                        while (x < size.width) {
+                            drawCircle(color = patternColor, radius = r, center = Offset(x, y))
+                            x += step
+                        }
+                        y += step
+                        row++
+                    }
+                }
                 .padding(innerPadding)
         ) {
             if (messages.isEmpty()) {
@@ -331,7 +375,7 @@ fun ChatDetailScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_local_bridge),
-                        contentDescription = "رسم توضيحي للربط المحلي بين الهاتف والكمبيوتر",
+                        contentDescription = "Local transfer bridge illustration",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -341,7 +385,7 @@ fun ChatDetailScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        color = palette.bar,
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Column(
@@ -349,13 +393,13 @@ fun ChatDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "محادثة محلية مشفرة داخل شبكتك",
+                                text = "High-Speed Local Transfer",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = palette.accent
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "أرسل نصوصاً، صوراً، أو ملفات كبيرة — يتم حفظ السجل محلياً على جهازك.",
+                                text = "Send large files, original photos, or text directly over Wi-Fi, Hotspot, or USB without internet.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -366,26 +410,46 @@ fun ChatDetailScreen(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(messages, key = { it.id }) { msg ->
+                    itemsIndexed(messages, key = { _, msg -> msg.id }) { idx, msg ->
+                        val prevTs = if (idx > 0) messages[idx - 1].timestamp else null
+                        if (prevTs == null || dayBucketKey(msg.timestamp) != dayBucketKey(prevTs)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    color = palette.bar.copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = formatDayBanner(msg.timestamp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         MessageBubbleItem(
                             message = msg,
-                            isDark = isDark,
+                            markdownEnabled = markdownEnabled,
                             onImageClick = { previewImageMessage = msg },
+                            onOpenTextFile = { viewingTextFileMessage = msg },
                             onOpenFile = {
                                 val path = msg.localFilePath ?: return@MessageBubbleItem
                                 val file = File(path)
                                 if (file.exists()) {
-                                    val intent = apkExporter.buildOpenFileIntent(
-                                        file,
-                                        msg.mimeType ?: "*/*"
-                                    )
+                                    val intent = apkExporter.buildOpenFileIntent(file, msg.mimeType ?: "*/*")
                                     runCatching {
-                                        context.startActivity(Intent.createChooser(intent, "فتح الملف بواسطة"))
+                                        context.startActivity(Intent.createChooser(intent, "Open file with"))
                                     }.onFailure {
-                                        onShowToast("لا يوجد تطبيق مناسب لفتح هذا الملف")
+                                        onShowToast("No app found to open this file type")
                                     }
                                 }
                             },
@@ -393,19 +457,18 @@ fun ChatDetailScreen(
                                 val path = msg.localFilePath ?: return@MessageBubbleItem
                                 val file = File(path)
                                 if (file.exists()) {
-                                    val intent = apkExporter.buildShareFileIntent(
-                                        file,
-                                        msg.mimeType ?: "*/*"
-                                    )
-                                    context.startActivity(Intent.createChooser(intent, "مشاركة الملف"))
+                                    val intent = apkExporter.buildShareFileIntent(file, msg.mimeType ?: "*/*")
+                                    context.startActivity(Intent.createChooser(intent, "Share file"))
                                 }
                             },
                             onSaveDownloads = { onSaveToDownloads(msg) },
+                            onEdit = { editingMessage = msg },
                             onCopyText = {
-                                copyTextToClipboard(context, "رسالة مرسال", msg.textContent)
-                                onShowToast("تم نسخ النص")
+                                copyTextToClipboard(context, "Fast", msg.textContent)
+                                onShowToast("Copied to clipboard")
                             },
-                            onDelete = { onDeleteMessage(msg) }
+                            onDelete = { onDeleteMessage(msg) },
+                            onShowToast = onShowToast
                         )
                     }
                 }
@@ -422,26 +485,31 @@ fun ChatDetailScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "إرفاق وإرسال سريع",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+                Text("Attach & Send", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 4.dp))
+                if (inputText.isNotBlank()) {
+                    AttachmentOptionRow(
+                        icon = Icons.Filled.NoteAdd,
+                        title = "Send Typed Text as File",
+                        subtitle = "Package your message as .txt, .md, or .json attachment",
+                        onClick = {
+                            showAttachSheet = false
+                            showSendAsFileDialog = true
+                        }
+                    )
+                }
                 AttachmentOptionRow(
                     icon = Icons.Filled.PhotoLibrary,
-                    title = "اختيار صور من المعرض",
-                    subtitle = "إرسال صور بجودة أصلية بدون أذونات تخزين",
+                    title = "Pick Photos from Gallery",
+                    subtitle = "Send full-resolution images without storage permissions",
                     onClick = {
                         showAttachSheet = false
-                        multiMediaLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        multiMediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }
                 )
                 AttachmentOptionRow(
                     icon = Icons.Filled.FolderOpen,
-                    title = "اختيار ملفات أو مستندات (PDF, ZIP, Video…)",
-                    subtitle = "نقل سريع عبر الشبكة المحلية",
+                    title = "Pick Files or Documents",
+                    subtitle = "Fast local transfer for ZIP, PDF, Video, or any file",
                     onClick = {
                         showAttachSheet = false
                         documentLauncher.launch(arrayOf("*/*"))
@@ -449,8 +517,8 @@ fun ChatDetailScreen(
                 )
                 AttachmentOptionRow(
                     icon = Icons.Filled.Android,
-                    title = "إرسال نسخة هذا التطبيق (APK)",
-                    subtitle = "مشاركة ملف تثبيت مرسال مباشرة داخل المحادثة",
+                    title = "Send Fast APK",
+                    subtitle = "Share the Fast installer package directly in chat",
                     onClick = {
                         showAttachSheet = false
                         onSendSelfApk()
@@ -464,20 +532,18 @@ fun ChatDetailScreen(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("مسح سجل المحادثة؟") },
-            text = { Text("سيتم حذف جميع الرسائل والملفات المحفوظة داخل هذه المحادثة.") },
+            title = { Text("Clear chat history?") },
+            text = { Text("All messages and locally cached attachments in this session will be deleted.") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
                     onClearHistory()
                 }) {
-                    Text("مسح", color = MaterialTheme.colorScheme.error)
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("إلغاء")
-                }
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
             }
         )
     }
@@ -491,9 +557,57 @@ fun ChatDetailScreen(
                 val f = imgMsg.localFilePath?.let { File(it) }
                 if (f != null && f.exists()) {
                     val intent = apkExporter.buildShareFileIntent(f, imgMsg.mimeType ?: "image/*")
-                    context.startActivity(Intent.createChooser(intent, "مشاركة الصورة"))
+                    context.startActivity(Intent.createChooser(intent, "Share photo"))
                 }
             }
+        )
+    }
+
+    if (showSendAsFileDialog && inputText.isNotBlank()) {
+        val cleanText = BidiTextHelper.stripBidiControls(inputText)
+        SendAsFileDialog(
+            messageText = cleanText,
+            onDismiss = { showSendAsFileDialog = false },
+            onSendFile = { fileName, mimeType ->
+                showSendAsFileDialog = false
+                onSendTextAsFile(cleanText, fileName, mimeType)
+                inputText = ""
+            }
+        )
+    }
+
+    editingMessage?.let { msg ->
+        EditMessageDialog(
+            initialText = msg.textContent,
+            senderLabel = msg.senderName,
+            onDismiss = { editingMessage = null },
+            onSave = { newText ->
+                editingMessage = null
+                onEditMessage(msg, newText)
+            }
+        )
+    }
+
+    viewingTextFileMessage?.let { fileMsg ->
+        val fileContent = remember(fileMsg.id, fileMsg.localFilePath) {
+            runCatching {
+                fileMsg.localFilePath?.let { path -> File(path).takeIf { it.exists() }?.readText(Charsets.UTF_8) }
+            }.getOrNull().orEmpty()
+        }
+        TextFileViewerDialog(
+            fileName = fileMsg.fileName ?: "document.txt",
+            mimeType = fileMsg.mimeType,
+            content = fileContent,
+            onDismiss = { viewingTextFileMessage = null },
+            onSaveToDownloads = { onSaveToDownloads(fileMsg) },
+            onShare = {
+                val f = fileMsg.localFilePath?.let { File(it) }
+                if (f != null && f.exists()) {
+                    val intent = apkExporter.buildShareFileIntent(f, fileMsg.mimeType ?: "text/plain")
+                    context.startActivity(Intent.createChooser(intent, "Share file"))
+                }
+            },
+            onMessageToast = onShowToast
         )
     }
 }
@@ -505,261 +619,262 @@ private fun AttachmentOptionRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalObsidianPalette.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        color = palette.surfaceVariant.copy(alpha = 0.6f),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .background(palette.accentDeep)
             ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(icon, contentDescription = null, tint = palette.accent)
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleItem(
     message: ChatMessageEntity,
-    isDark: Boolean,
+    markdownEnabled: Boolean,
     onImageClick: () -> Unit,
+    onOpenTextFile: () -> Unit,
     onOpenFile: () -> Unit,
     onShareFile: () -> Unit,
     onSaveDownloads: () -> Unit,
+    onEdit: () -> Unit,
     onCopyText: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onShowToast: (String) -> Unit
 ) {
+    val palette = LocalObsidianPalette.current
+    var menuOpen by remember { mutableStateOf(false) }
     val isMe = message.sender == MessageSender.ME
-    val bubbleColor = when {
-        isMe && isDark -> DarkOutgoingBubble
-        isMe && !isDark -> LightOutgoingBubble
-        !isMe && isDark -> DarkIncomingBubble
-        else -> LightIncomingBubble
-    }
+    val bubbleColor = if (isMe) palette.outgoingBubble else palette.incomingBubble
     val bubbleShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = if (isMe) 16.dp else 4.dp,
-        bottomEnd = if (isMe) 4.dp else 16.dp
+        topStart = if (isMe) 16.dp else 4.dp,
+        topEnd = if (isMe) 4.dp else 16.dp,
+        bottomStart = 16.dp,
+        bottomEnd = 16.dp
     )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMe) Arrangement.Start else Arrangement.End
+        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
     ) {
-        Surface(
-            color = bubbleColor,
-            shape = bubbleShape,
-            shadowElevation = 1.dp,
-            modifier = Modifier.widthIn(min = 110.dp, max = 310.dp)
-        ) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                if (!isMe) {
-                    Text(
-                        text = message.senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+        Box {
+            Surface(
+                color = bubbleColor,
+                shape = bubbleShape,
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .widthIn(min = 110.dp, max = 324.dp)
+                    .combinedClickable(
+                        onClick = { menuOpen = true },
+                        onLongClick = { menuOpen = true }
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
-                }
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    if (!isMe) {
+                        Text(
+                            text = message.senderName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                    }
 
-                when (message.type) {
-                    MessageType.IMAGE -> {
-                        val imgFile = message.localFilePath?.let { File(it) }
-                        if (imgFile != null && imgFile.exists()) {
-                            AsyncImage(
-                                model = imgFile,
-                                contentDescription = message.fileName ?: "صورة مرسلة",
-                                contentScale = ContentScale.Crop,
+                    when (message.type) {
+                        MessageType.IMAGE -> {
+                            val imgFile = message.localFilePath?.let { File(it) }
+                            if (imgFile != null && imgFile.exists()) {
+                                AsyncImage(
+                                    model = imgFile,
+                                    contentDescription = message.fileName ?: "Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(190.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onImageClick)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                        }
+
+                        MessageType.FILE, MessageType.APK -> {
+                            val isTextPreviewable = remember(message.fileName, message.mimeType, message.localFilePath) {
+                                message.type == MessageType.FILE &&
+                                    !message.localFilePath.isNullOrBlank() &&
+                                    TextFileHelper.isPreviewableTextFile(message.fileName, message.mimeType)
+                            }
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(190.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(onClick = onImageClick)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = ChatRepository.formatFileSize(message.fileSizeBytes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(
-                                onClick = onSaveDownloads,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    .clickable {
+                                        if (isTextPreviewable) onOpenTextFile() else onOpenFile()
+                                    }
                             ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("حفظ")
-                            }
-                        }
-                    }
-
-                    MessageType.FILE, MessageType.APK -> {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onOpenFile)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (message.type == MessageType.APK) Icons.Filled.Android else Icons.Filled.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = message.fileName ?: "ملف",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (message.type == MessageType.APK) Icons.Filled.Android else Icons.Filled.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(32.dp)
                                     )
-                                    Text(
-                                        text = ChatRepository.formatFileSize(message.fileSizeBytes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = message.fileName ?: "File",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val suffix = if (isTextPreviewable) " • Tap to view" else ""
+                                        Text(
+                                            text = "${ChatRepository.formatFileSize(message.fileSizeBytes)}$suffix",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
+                            Spacer(modifier = Modifier.height(4.dp))
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            TextButton(
-                                onClick = onOpenFile,
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("فتح")
+                    }
+
+                    if (message.textContent.isNotBlank()) {
+                        if (markdownEnabled) {
+                            MarkdownMessageView(
+                                text = message.textContent,
+                                textColor = MaterialTheme.colorScheme.onSurface,
+                                onMessageToast = onShowToast
+                            )
+                        } else {
+                            BidiText(
+                                text = message.textContent,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val speedLabel = ChatRepository.formatSpeed(message.transferSpeedBytesPerSec)
+                            if (speedLabel.isNotEmpty()) {
+                                Icon(Icons.Filled.Speed, contentDescription = null, tint = palette.accent, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(text = speedLabel, style = MaterialTheme.typography.labelSmall, color = palette.accent)
                             }
-                            TextButton(
-                                onClick = onSaveDownloads,
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = formatClockOnly(message.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (isMe) {
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("تنزيلات")
-                            }
-                            TextButton(
-                                onClick = onShareFile,
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("مشاركة")
+                                Icon(Icons.Filled.DoneAll, contentDescription = "Sent", tint = palette.readTick, modifier = Modifier.size(15.dp))
                             }
                         }
                     }
                 }
+            }
 
-                if (message.textContent.isNotBlank()) {
-                    Text(
-                        text = message.textContent,
-                        style = MaterialTheme.typography.bodyLarge
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false }
+            ) {
+                if (message.textContent.isNotBlank() || message.type == MessageType.TEXT) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                        onClick = {
+                            menuOpen = false
+                            onEdit()
+                        }
                     )
                 }
-
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val speedLabel = ChatRepository.formatSpeed(message.transferSpeedBytesPerSec)
-                        if (speedLabel.isNotEmpty()) {
-                            Icon(
-                                Icons.Filled.Speed,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = speedLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                if (message.textContent.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("Copy") },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                        onClick = {
+                            menuOpen = false
+                            onCopyText()
                         }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (message.type == MessageType.TEXT) {
-                            IconButton(
-                                onClick = onCopyText,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.ContentCopy,
-                                    contentDescription = "نسخ",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.DeleteOutline,
-                                contentDescription = "حذف",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = formatClockOnly(message.timestamp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (isMe) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Filled.DoneAll,
-                                contentDescription = "تم الإرسال",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
+                    )
                 }
+                if (message.type == MessageType.FILE &&
+                    !message.localFilePath.isNullOrBlank() &&
+                    TextFileHelper.isPreviewableTextFile(message.fileName, message.mimeType)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Open in App") },
+                        leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenTextFile()
+                        }
+                    )
+                }
+                if (message.type == MessageType.FILE || message.type == MessageType.APK) {
+                    DropdownMenuItem(
+                        text = { Text("Open externally") },
+                        leadingIcon = { Icon(Icons.Filled.OpenInNew, null) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenFile()
+                        }
+                    )
+                }
+                if (message.localFilePath != null) {
+                    DropdownMenuItem(
+                        text = { Text("Save to Downloads") },
+                        leadingIcon = { Icon(Icons.Filled.Download, null) },
+                        onClick = {
+                            menuOpen = false
+                            onSaveDownloads()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        leadingIcon = { Icon(Icons.Filled.Share, null) },
+                        onClick = {
+                            menuOpen = false
+                            onShareFile()
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    }
+                )
             }
         }
     }
@@ -785,7 +900,7 @@ private fun ImageViewerDialog(
             if (file != null && file.exists()) {
                 AsyncImage(
                     model = file,
-                    contentDescription = message.fileName ?: "معاينة الصورة",
+                    contentDescription = message.fileName ?: "Photo preview",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -801,14 +916,14 @@ private fun ImageViewerDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "إغلاق", tint = Color.White)
+                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
                 }
                 Row {
                     IconButton(onClick = onSave) {
-                        Icon(Icons.Filled.Download, contentDescription = "حفظ بالتنزيلات", tint = Color.White)
+                        Icon(Icons.Filled.Download, contentDescription = "Save to Downloads", tint = Color.White)
                     }
                     IconButton(onClick = onShare) {
-                        Icon(Icons.Filled.Share, contentDescription = "مشاركة", tint = Color.White)
+                        Icon(Icons.Filled.Share, contentDescription = "Share", tint = Color.White)
                     }
                 }
             }

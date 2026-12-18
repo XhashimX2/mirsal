@@ -35,15 +35,47 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidCloudChat(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 140 &&
+             data.pinned is bool &&
+             data.muted is bool &&
+             data.archived is bool &&
+             data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300 &&
+             data.lastMessageType is string && data.lastMessageType in ['TEXT', 'IMAGE', 'FILE'] &&
+             data.lastSenderDevice is string && data.lastSenderDevice.size() <= 60 &&
+             data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidCloudMessage(data, userId) {
       return data.userId is string && data.userId == userId &&
+             data.chatId is string && isValidId(data.chatId) &&
              data.senderDevice is string && data.senderDevice.size() >= 1 && data.senderDevice.size() <= 60 &&
+             (!('senderDeviceId' in data) || (data.senderDeviceId is string && data.senderDeviceId.size() <= 100)) &&
              data.msgType is string && data.msgType in ['TEXT', 'IMAGE', 'FILE'] &&
-             data.textContent is string && data.textContent.size() <= 4000 &&
+             data.textContent is string &&
              data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 524288 &&
              (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200)) &&
              (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 100)) &&
              (!('payloadBase64' in data) || (data.payloadBase64 is string && data.payloadBase64.size() <= 720000)) &&
+             (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+             (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
+             (!('replyToDevice' in data) || (data.replyToDevice is string && data.replyToDevice.size() <= 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudCall(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.chatId is string && isValidId(data.chatId) &&
+             data.chatTitle is string && data.chatTitle.size() >= 1 && data.chatTitle.size() <= 80 &&
+             data.callerDevice is string && data.callerDevice.size() >= 1 && data.callerDevice.size() <= 60 &&
+             data.callerDeviceId is string && data.callerDeviceId.size() >= 1 && data.callerDeviceId.size() <= 100 &&
+             (!('responderDevice' in data) || (data.responderDevice is string && data.responderDevice.size() <= 60)) &&
+             data.status is string && data.status in ['RINGING', 'ACKNOWLEDGED', 'DECLINED', 'MISSED', 'ENDED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -68,24 +100,88 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(deviceId);
     }
 
+    match /users/{userId}/cloud_chats/{chatId} {
+      allow get: if isOwner(userId) && isValidId(chatId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(chatId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'subtitle', 'pinned', 'muted', 'archived',
+                         'lastMessagePreview', 'lastMessageType', 'lastSenderDevice',
+                         'unreadCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'subtitle', 'pinned', 'muted', 'archived',
+                         'lastMessagePreview', 'lastMessageType', 'lastSenderDevice',
+                         'unreadCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudChat(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(chatId) &&
+                       isValidCloudChat(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'subtitle', 'pinned', 'muted', 'archived',
+                         'lastMessagePreview', 'lastMessageType', 'lastSenderDevice',
+                         'unreadCount', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(chatId);
+    }
+
     match /users/{userId}/cloud_messages/{messageId} {
       allow get: if isOwner(userId) && isValidId(messageId);
       allow list: if isOwner(userId);
 
       allow create: if isOwner(userId) &&
                        isValidId(messageId) &&
-                       incoming().keys().hasAll(['userId', 'senderDevice', 'msgType', 'textContent', 'fileSizeBytes', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'senderDevice', 'msgType', 'textContent', 'fileName', 'mimeType', 'fileSizeBytes', 'payloadBase64', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'chatId', 'senderDevice', 'msgType', 'textContent', 'fileSizeBytes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'chatId', 'senderDevice', 'senderDeviceId',
+                         'msgType', 'textContent', 'fileName', 'mimeType', 'fileSizeBytes',
+                         'payloadBase64', 'replyToId', 'replyToText', 'replyToDevice',
+                         'createdAt', 'updatedAt'
+                       ]) &&
                        isValidCloudMessage(incoming(), userId);
 
       allow update: if isOwner(userId) &&
                        isValidId(messageId) &&
                        isValidCloudMessage(incoming(), userId) &&
                        incoming().userId == existing().userId &&
+                       incoming().chatId == existing().chatId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['textContent', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    match /users/{userId}/cloud_calls/{callId} {
+      allow get: if isOwner(userId) && isValidId(callId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(callId) &&
+                       incoming().keys().hasAll(['userId', 'chatId', 'chatTitle', 'callerDevice', 'callerDeviceId', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'chatId', 'chatTitle', 'callerDevice', 'callerDeviceId', 'responderDevice', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().status == 'RINGING' &&
+                       isValidCloudCall(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(callId) &&
+                       isValidCloudCall(incoming(), userId) &&
+                       existing().status == 'RINGING' &&
+                       incoming().status in ['ACKNOWLEDGED', 'DECLINED', 'MISSED', 'ENDED'] &&
+                       incoming().userId == existing().userId &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().callerDevice == existing().callerDevice &&
+                       incoming().callerDeviceId == existing().callerDeviceId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'responderDevice', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(callId);
     }
   }
 }

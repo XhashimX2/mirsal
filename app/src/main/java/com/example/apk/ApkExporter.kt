@@ -44,12 +44,12 @@ class ApkExporter(private val context: Context) {
             pkgInfo.versionCode.toLong()
         }
         return ApkInfo(
-            appName = "مرسال",
+            appName = "Fast",
             versionName = versionName,
             versionCode = versionCode,
             sizeBytes = sourceFile.length(),
             sourcePath = sourceFile.absolutePath,
-            suggestedFileName = "Mirsal_v${versionName}.apk"
+            suggestedFileName = "Fast_v${versionName}.apk"
         )
     }
 
@@ -94,8 +94,8 @@ class ApkExporter(private val context: Context) {
         return Intent(Intent.ACTION_SEND).apply {
             type = "application/vnd.android.package-archive"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "تطبيق مرسال للمشاركة المحلية (APK)")
-            putExtra(Intent.EXTRA_TEXT, "ثبّت تطبيق مرسال على جهازك للمراسلة ونقل الملفات محلياً بسرعة عالية.")
+            putExtra(Intent.EXTRA_SUBJECT, "Fast Messenger APK Installer")
+            putExtra(Intent.EXTRA_TEXT, "Install Fast on your Android phone for instant cloud sync and high-speed local transfers.")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }

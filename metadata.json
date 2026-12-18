@@ -1,6 +1,6 @@
 {
-  "name": "مرسال",
-  "description": "تطبيق محلي فائق السرعة لمشاركة الملفات والصور والرسائل بين الهاتف والكمبيوتر عبر الواي فاي أو نقطة الاتصال أو USB مع حفظ سجل المحادثات وتصدير APK.",
+  "name": "Fast",
+  "description": "Fast — cloud-first dark messenger for multi-chat sync across devices, direct notification replies, ring alerts, in-app text/Markdown/JSON file preview, and optional local Wi-Fi/Hotspot/USB file transfer.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

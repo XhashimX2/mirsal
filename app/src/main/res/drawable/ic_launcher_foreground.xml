@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_mirsal_foreground"
+        android:drawable="@drawable/ic_fast_foreground_1797434332758"
         android:gravity="center" />
 </layer-list>

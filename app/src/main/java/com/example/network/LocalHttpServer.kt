@@ -26,6 +26,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -44,14 +46,17 @@ data class LocalServerState(
 class LocalHttpServer(
     private val context: Context,
     private val repository: ChatRepository,
-    private val apkExporter: ApkExporter
+    private val apkExporter: ApkExporter,
+    private val folderSyncManager: FolderSyncManager? = null
 ) {
     private val _state = MutableStateFlow(LocalServerState())
     val state: StateFlow<LocalServerState> = _state.asStateFlow()
 
     private var serverScope: CoroutineScope? = null
     private var acceptJob: Job? = null
+    private var udpJob: Job? = null
     private var serverSocket: ServerSocket? = null
+    private var udpSocket: DatagramSocket? = null
     private var currentDeviceName: String = "Mirsal"
 
     fun updateDeviceName(name: String) {
@@ -89,13 +94,14 @@ class LocalHttpServer(
                 _state.value = LocalServerState(
                     isRunning = false,
                     port = port,
-                    errorMessage = "تعذر تشغيل الخادم على المنفذ $port"
+                    errorMessage = "Failed to start local server on port $port"
                 )
                 return@launch
             }
 
             serverSocket = socket
             _state.value = LocalServerState(isRunning = true, port = boundPort, errorMessage = null)
+            startUdpDiscoveryResponder(scope, boundPort)
 
             while (isActive && !socket.isClosed) {
                 try {
@@ -113,11 +119,48 @@ class LocalHttpServer(
         }
     }
 
+    private fun startUdpDiscoveryResponder(scope: CoroutineScope, httpPort: Int) {
+        udpJob = scope.launch {
+            runCatching {
+                val ds = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress("0.0.0.0", 45678))
+                }
+                udpSocket = ds
+                val buf = ByteArray(1024)
+                while (isActive && !ds.isClosed) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    ds.receive(packet)
+                    val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
+                    if (msg.startsWith("MIRSAL_DISCOVER")) {
+                        val replyBytes = JSONObject().apply {
+                            put("deviceName", currentDeviceName)
+                            put("port", httpPort)
+                            put("platform", "ANDROID")
+                        }.toString().toByteArray(Charsets.UTF_8)
+                        val replyPacket = DatagramPacket(
+                            replyBytes,
+                            replyBytes.size,
+                            packet.address,
+                            packet.port
+                        )
+                        ds.send(replyPacket)
+                    }
+                }
+            }
+        }
+    }
+
     fun stop() {
         runCatching { serverSocket?.close() }
+        runCatching { udpSocket?.close() }
         serverSocket = null
+        udpSocket = null
         acceptJob?.cancel()
+        udpJob?.cancel()
         acceptJob = null
+        udpJob = null
         serverScope?.cancel()
         serverScope = null
         _state.value = _state.value.copy(isRunning = false, activeRequests = 0)
@@ -165,8 +208,32 @@ class LocalHttpServer(
                             put("port", _state.value.port)
                             put("versionName", apkInfo.versionName)
                             put("apkSizeBytes", apkInfo.sizeBytes)
+                            put("platform", "ANDROID")
                         }.toString().toByteArray(Charsets.UTF_8)
                         sendSimpleResponse(output, 200, "OK", "application/json; charset=utf-8", json)
+                    }
+                    method == "GET" && path == "/api/sessions" -> {
+                        val list = repository.getAllSessionsOnce()
+                        val arr = JSONArray()
+                        list.forEach { s ->
+                            arr.put(
+                                JSONObject().apply {
+                                    put("id", s.id)
+                                    put("title", s.title)
+                                    put("subtitle", s.subtitle)
+                                    put("transportMode", s.transportMode)
+                                    put("lastMessagePreview", s.lastMessagePreview)
+                                    put("lastTimestamp", s.lastTimestamp)
+                                }
+                            )
+                        }
+                        sendSimpleResponse(
+                            output,
+                            200,
+                            "OK",
+                            "application/json; charset=utf-8",
+                            arr.toString().toByteArray(Charsets.UTF_8)
+                        )
                     }
                     method == "GET" && path == "/api/messages" -> {
                         val params = parseQueryParams(query)
@@ -193,7 +260,7 @@ class LocalHttpServer(
                         val sessionId = json.optString("sessionId", AppDatabase.SESSION_PC_PORTAL)
                             .ifBlank { AppDatabase.SESSION_PC_PORTAL }
                         val text = json.optString("text", "").trim()
-                        val senderName = json.optString("senderName", "متصفح الكمبيوتر").ifBlank { "متصفح الكمبيوتر" }
+                        val senderName = json.optString("senderName", "Desktop Client").ifBlank { "Desktop Client" }
                         if (text.isNotEmpty()) {
                             if (sessionId != AppDatabase.SESSION_PC_PORTAL &&
                                 sessionId != AppDatabase.SESSION_LOCAL_VAULT &&
@@ -202,7 +269,7 @@ class LocalHttpServer(
                                 repository.upsertPeerSession(
                                     sessionId = sessionId,
                                     title = senderName,
-                                    subtitle = "جهاز متصل محلياً",
+                                    subtitle = "Connected local device",
                                     transportMode = com.example.data.db.TransportMode.PEER,
                                     peerHost = sock.inetAddress?.hostAddress,
                                     peerPort = null
@@ -222,6 +289,37 @@ class LocalHttpServer(
                     method == "POST" && path == "/api/upload" -> {
                         handleFileUpload(input, output, headers, sock.inetAddress?.hostAddress)
                     }
+                    method == "GET" && path == "/api/sync/folders" -> {
+                        val syncMgr = folderSyncManager
+                        if (syncMgr == null) {
+                            sendSimpleResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Folder sync disabled"}""".toByteArray())
+                        } else {
+                            val folders = syncMgr.getFoldersOnce()
+                            val arr = JSONArray()
+                            folders.forEach { f ->
+                                arr.put(JSONObject().apply {
+                                    put("id", f.id)
+                                    put("alias", f.alias)
+                                    put("friendlyPath", f.friendlyPath)
+                                    put("isInternal", f.isInternal)
+                                    put("includeSubfolders", f.includeSubfolders)
+                                })
+                            }
+                            sendSimpleResponse(output, 200, "OK", "application/json; charset=utf-8", arr.toString().toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    method == "GET" && path == "/api/sync/list" -> {
+                        handleSyncList(output, query)
+                    }
+                    method == "GET" && path == "/api/sync/file" -> {
+                        handleSyncGetFile(output, query)
+                    }
+                    method == "POST" && path == "/api/sync/file" -> {
+                        handleSyncPostFile(input, output, headers)
+                    }
+                    method == "POST" && path == "/api/sync/delete" -> {
+                        handleSyncDelete(input, output, headers)
+                    }
                     method == "GET" && path.startsWith("/api/files/") -> {
                         val msgId = path.removePrefix("/api/files/").toLongOrNull()
                         val msg = msgId?.let { repository.getMessageById(it) }
@@ -234,7 +332,7 @@ class LocalHttpServer(
                             streamFileResponse(output, file, mime, msg.fileName ?: file.name, disposition)
                         }
                     }
-                    method == "GET" && (path == "/download/mirsal.apk" || path == "/apk") -> {
+                    method == "GET" && (path == "/download/fast.apk" || path == "/download/mirsal.apk" || path == "/apk") -> {
                         val apkInfo = apkExporter.getApkInfo()
                         val apkFile = File(apkInfo.sourcePath)
                         if (apkFile.exists()) {
@@ -249,7 +347,7 @@ class LocalHttpServer(
                             sendSimpleResponse(output, 404, "Not Found", "text/plain", ByteArray(0))
                         }
                     }
-                    method == "GET" && path == "/download/Mirsal-VPN-Bypass.bat" -> {
+                    method == "GET" && (path == "/download/Fast-VPN-Bypass.bat" || path == "/download/Mirsal-VPN-Bypass.bat") -> {
                         val script = VpnBypassScriptGenerator.generateWindowsBatch(_state.value.port)
                             .toByteArray(Charsets.UTF_8)
                         sendAttachmentBytes(
@@ -259,7 +357,7 @@ class LocalHttpServer(
                             script
                         )
                     }
-                    method == "GET" && path == "/download/Mirsal-VPN-Bypass.sh" -> {
+                    method == "GET" && (path == "/download/Fast-VPN-Bypass.sh" || path == "/download/Mirsal-VPN-Bypass.sh") -> {
                         val script = VpnBypassScriptGenerator.generateUnixShell(_state.value.port)
                             .toByteArray(Charsets.UTF_8)
                         sendAttachmentBytes(
@@ -281,6 +379,134 @@ class LocalHttpServer(
         }
     }
 
+    private suspend fun handleSyncList(output: BufferedOutputStream, query: String) {
+        val syncMgr = folderSyncManager ?: run {
+            sendSimpleResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Folder sync unavailable"}""".toByteArray())
+            return
+        }
+        val params = parseQueryParams(query)
+        val reqPath = params["path"].orEmpty()
+        val recursiveParam = params["recursive"]?.lowercase(Locale.US)?.let {
+            it != "false" && it != "0"
+        }
+        val entries = syncMgr.listFilesForProtocol(reqPath, recursiveParam)
+        if (entries == null) {
+            val errJson = JSONObject().put("error", "Folder path not mapped on phone: $reqPath").toString().toByteArray(Charsets.UTF_8)
+            sendSimpleResponse(output, 404, "Not Found", "application/json; charset=utf-8", errJson)
+            return
+        }
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(JSONObject().apply {
+                put("relativePath", e.relativePath)
+                put("size", e.size)
+                put("modifiedMs", e.modifiedMs)
+            })
+        }
+        sendSimpleResponse(output, 200, "OK", "application/json; charset=utf-8", arr.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private suspend fun handleSyncGetFile(output: BufferedOutputStream, query: String) {
+        val syncMgr = folderSyncManager ?: run {
+            sendSimpleResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Folder sync unavailable"}""".toByteArray())
+            return
+        }
+        val params = parseQueryParams(query)
+        val reqPath = params["path"].orEmpty()
+        val relPath = params["relativePath"].orEmpty()
+        val result = syncMgr.readFileBytesForProtocol(reqPath, relPath)
+        if (result == null) {
+            sendSimpleResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "File not found".toByteArray())
+            return
+        }
+        val (fileName, bytes) = result
+        val mime = ChatRepository.guessMimeType(fileName)
+        sendAttachmentBytes(output, mime, fileName, bytes)
+    }
+
+    private suspend fun handleSyncPostFile(
+        input: BufferedInputStream,
+        output: BufferedOutputStream,
+        headers: Map<String, String>
+    ) {
+        val syncMgr = folderSyncManager ?: run {
+            sendSimpleResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Folder sync unavailable"}""".toByteArray())
+            return
+        }
+        val basePath = headers["x-sync-base-path"]?.let {
+            runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+        }.orEmpty()
+        val relPath = headers["x-sync-relative-path"]?.let {
+            runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+        }.orEmpty()
+        val modifiedMs = headers["x-modified-ms"]?.toLongOrNull() ?: System.currentTimeMillis()
+
+        val bodyStream = if (headers["transfer-encoding"]?.lowercase(Locale.US) == "chunked") {
+            val baos = ByteArrayOutputStream()
+            copyChunkedBody(input, baos)
+            baos.toByteArray().inputStream()
+        } else {
+            val len = headers["content-length"]?.toLongOrNull() ?: 0L
+            BoundedInputStream(input, len)
+        }
+
+        val startNanos = System.nanoTime()
+        val res = syncMgr.writeFileFromProtocol(basePath, relPath, modifiedMs, bodyStream)
+        res.onSuccess { entry ->
+            val elapsedSec = max((System.nanoTime() - startNanos) / 1_000_000_000.0, 0.001)
+            val speedBps = (entry.size / elapsedSec).toLong()
+            if (entry.size > 4096) {
+                _state.value = _state.value.copy(lastTransferSpeedBps = speedBps)
+            }
+            val okJson = JSONObject().apply {
+                put("status", "ok")
+                put("relativePath", entry.relativePath)
+                put("size", entry.size)
+                put("modifiedMs", entry.modifiedMs)
+            }.toString().toByteArray(Charsets.UTF_8)
+            sendSimpleResponse(output, 200, "OK", "application/json; charset=utf-8", okJson)
+        }.onFailure { err ->
+            val code = if (err is SecurityException) 400 else 404
+            val reason = if (code == 400) "Bad Request" else "Not Found"
+            val errJson = JSONObject().put("error", err.message ?: "Write failed").toString().toByteArray(Charsets.UTF_8)
+            sendSimpleResponse(output, code, reason, "application/json; charset=utf-8", errJson)
+        }
+    }
+
+    private suspend fun handleSyncDelete(
+        input: BufferedInputStream,
+        output: BufferedOutputStream,
+        headers: Map<String, String>
+    ) {
+        val syncMgr = folderSyncManager ?: run {
+            sendSimpleResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Folder sync unavailable"}""".toByteArray())
+            return
+        }
+        val bodyBytes = readRequestBodyBytes(input, headers)
+        val json = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
+        if (json == null) {
+            sendSimpleResponse(output, 400, "Bad Request", "application/json", """{"error":"Invalid JSON"}""".toByteArray())
+            return
+        }
+        val reqPath = json.optString("path", "")
+        val relPath = json.optString("relativePath", "")
+        syncMgr.deleteFileForProtocol(reqPath, relPath)
+            .onSuccess { existed ->
+                val okJson = JSONObject().apply {
+                    put("status", "deleted")
+                    put("relativePath", relPath)
+                    put("existed", existed)
+                }.toString().toByteArray(Charsets.UTF_8)
+                sendSimpleResponse(output, 200, "OK", "application/json; charset=utf-8", okJson)
+            }
+            .onFailure { err ->
+                val code = if (err is SecurityException) 400 else 404
+                val reason = if (code == 400) "Bad Request" else "Not Found"
+                val errJson = JSONObject().put("error", err.message ?: "Delete failed").toString().toByteArray(Charsets.UTF_8)
+                sendSimpleResponse(output, code, reason, "application/json; charset=utf-8", errJson)
+            }
+    }
+
     private suspend fun handleFileUpload(
         input: BufferedInputStream,
         output: BufferedOutputStream,
@@ -295,7 +521,7 @@ class LocalHttpServer(
             ?: AppDatabase.SESSION_PC_PORTAL
         val senderName = headers["x-sender-name"]?.let {
             runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
-        }?.ifBlank { "متصفح الكمبيوتر" } ?: "متصفح الكمبيوتر"
+        }?.ifBlank { "Desktop Client" } ?: "Desktop Client"
 
         val destFile = repository.createUniqueMediaFile(rawName)
         val startNanos = System.nanoTime()
@@ -323,7 +549,7 @@ class LocalHttpServer(
             repository.upsertPeerSession(
                 sessionId = sessionId,
                 title = senderName,
-                subtitle = "جهاز متصل محلياً",
+                subtitle = "Connected local device",
                 transportMode = com.example.data.db.TransportMode.PEER,
                 peerHost = remoteIp,
                 peerPort = null
@@ -439,7 +665,7 @@ class LocalHttpServer(
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${body.size}\r\n")
             append("Access-Control-Allow-Origin: *\r\n")
-            append("Access-Control-Allow-Headers: Content-Type, X-File-Name, X-Mime-Type, X-Session-Id, X-Sender-Name\r\n")
+            append("Access-Control-Allow-Headers: Content-Type, X-File-Name, X-Mime-Type, X-Session-Id, X-Sender-Name, X-Sync-Base-Path, X-Sync-Relative-Path, X-Modified-Ms\r\n")
             append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.ISO_8859_1)
@@ -454,11 +680,12 @@ class LocalHttpServer(
         fileName: String,
         body: ByteArray
     ) {
+        val encodedName = java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
         val header = buildString {
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${body.size}\r\n")
-            append("Content-Disposition: attachment; filename=\"$fileName\"\r\n")
+            append("Content-Disposition: attachment; filename*=UTF-8''$encodedName\r\n")
             append("Access-Control-Allow-Origin: *\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.ISO_8859_1)
@@ -521,5 +748,27 @@ class LocalHttpServer(
                 k to v
             }
         }.toMap()
+    }
+
+    private class BoundedInputStream(
+        private val delegate: InputStream,
+        private val maxBytes: Long
+    ) : InputStream() {
+        private var remaining = maxBytes
+
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val b = delegate.read()
+            if (b != -1) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0L) return -1
+            val toRead = minOf(len.toLong(), remaining).toInt()
+            val n = delegate.read(b, off, toRead)
+            if (n > 0) remaining -= n
+            return n
+        }
     }
 }

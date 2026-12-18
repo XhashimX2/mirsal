@@ -21,6 +21,15 @@ enum class CloudMsgType {
     }
 }
 
+enum class CloudCallStatus {
+    RINGING, ACKNOWLEDGED, DECLINED, MISSED, ENDED;
+
+    companion object {
+        fun safeParse(raw: String): CloudCallStatus =
+            entries.firstOrNull { it.name == raw } ?: ENDED
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class CloudDevice(
@@ -34,16 +43,54 @@ data class CloudDevice(
 
 @Keep
 @IgnoreExtraProperties
+data class CloudChat(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val pinned: Boolean = false,
+    val muted: Boolean = false,
+    val archived: Boolean = false,
+    val lastMessagePreview: String = "",
+    val lastMessageType: String = CloudMsgType.TEXT.name,
+    val lastSenderDevice: String = "",
+    val unreadCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class CloudMessage(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val chatId: String = "general",
     val senderDevice: String = "",
+    val senderDeviceId: String = "",
     val msgType: String = CloudMsgType.TEXT.name,
     val textContent: String = "",
     val fileName: String? = null,
     val mimeType: String? = null,
     val fileSizeBytes: Long = 0L,
     val payloadBase64: String? = null,
+    val replyToId: String? = null,
+    val replyToText: String? = null,
+    val replyToDevice: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudCall(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val chatId: String = "general",
+    val chatTitle: String = "",
+    val callerDevice: String = "",
+    val callerDeviceId: String = "",
+    val responderDevice: String? = null,
+    val status: String = CloudCallStatus.RINGING.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

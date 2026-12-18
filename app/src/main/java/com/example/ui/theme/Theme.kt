@@ -5,55 +5,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 enum class ThemeMode {
     SYSTEM, LIGHT, DARK
 }
 
-private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldDarkPrimary,
-    onPrimary = Color(0xFF00382B),
-    primaryContainer = Color(0xFF00513F),
-    onPrimaryContainer = Color(0xFFA7F3D0),
-    secondary = MintGlow,
-    onSecondary = Color(0xFF003828),
-    secondaryContainer = DarkSurfaceVariant,
-    onSecondaryContainer = DarkTextPrimary,
-    tertiary = StatusInfo,
-    background = DarkBackground,
-    onBackground = DarkTextPrimary,
-    surface = DarkSurface,
-    onSurface = DarkTextPrimary,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkTextSecondary,
-    outline = Color(0xFF2F3E46),
-    error = StatusError
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1FAE5),
-    onPrimaryContainer = EmeraldDeep,
-    secondary = EmeraldAccent,
-    onSecondary = Color.White,
-    secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = LightTextPrimary,
-    tertiary = StatusInfo,
-    background = LightBackground,
-    onBackground = LightTextPrimary,
-    surface = LightSurface,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightTextSecondary,
-    outline = Color(0xFFD0DDD6),
-    error = StatusError
-)
+val LocalObsidianPalette = staticCompositionLocalOf {
+    obsidianPaletteFor(AppAccentPalette.OBSIDIAN_VIOLET, darkTheme = true)
+}
 
 @Composable
 fun MirsalTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.DARK,
+    accentPalette: AppAccentPalette = AppAccentPalette.OBSIDIAN_VIOLET,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -62,11 +29,57 @@ fun MirsalTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val tokens = obsidianPaletteFor(accentPalette, darkTheme)
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        content = content
-    )
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = tokens.accent,
+            onPrimary = tokens.onAccent,
+            primaryContainer = tokens.accentDeep,
+            onPrimaryContainer = tokens.accentSoftText,
+            secondary = tokens.accent,
+            onSecondary = tokens.onAccent,
+            secondaryContainer = tokens.surfaceVariant,
+            onSecondaryContainer = DarkTextPrimary,
+            tertiary = tokens.readTick,
+            background = tokens.canvas,
+            onBackground = DarkTextPrimary,
+            surface = tokens.surface,
+            onSurface = DarkTextPrimary,
+            surfaceVariant = tokens.surfaceVariant,
+            onSurfaceVariant = DarkTextSecondary,
+            surfaceContainer = tokens.bar,
+            outline = tokens.divider,
+            error = StatusError
+        )
+    } else {
+        lightColorScheme(
+            primary = tokens.accent,
+            onPrimary = tokens.onAccent,
+            primaryContainer = tokens.outgoingBubble,
+            onPrimaryContainer = tokens.accentSoftText,
+            secondary = tokens.accent,
+            onSecondary = tokens.onAccent,
+            secondaryContainer = tokens.surfaceVariant,
+            onSecondaryContainer = LightTextPrimary,
+            tertiary = tokens.readTick,
+            background = tokens.surface,
+            onBackground = LightTextPrimary,
+            surface = tokens.bar,
+            onSurface = LightTextPrimary,
+            surfaceVariant = tokens.surfaceVariant,
+            onSurfaceVariant = LightTextSecondary,
+            surfaceContainer = tokens.bar,
+            outline = tokens.divider,
+            error = StatusError
+        )
+    }
+
+    CompositionLocalProvider(LocalObsidianPalette provides tokens) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            content = content
+        )
+    }
 }

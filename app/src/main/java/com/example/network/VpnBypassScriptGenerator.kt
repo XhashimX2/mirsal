@@ -10,15 +10,15 @@ import java.io.File
 
 object VpnBypassScriptGenerator {
 
-    fun windowsBatchFilename(): String = "Mirsal-VPN-Bypass.bat"
-    fun unixShellFilename(): String = "Mirsal-VPN-Bypass.sh"
+    fun windowsBatchFilename(): String = "Fast-VPN-Bypass.bat"
+    fun unixShellFilename(): String = "Fast-VPN-Bypass.sh"
 
     fun generateWindowsBatch(port: Int): String = buildString {
         append("@echo off\r\n")
         append("chcp 65001 >nul\r\n")
-        append("title Mirsal VPN Bypass Launcher\r\n")
+        append("title Fast VPN Bypass Launcher\r\n")
         append("echo ============================================\r\n")
-        append("echo   Mirsal - Local VPN Bypass (USB ADB Tunnel)\r\n")
+        append("echo   Fast - Local VPN Bypass (USB ADB Tunnel)\r\n")
         append("echo ============================================\r\n")
         append("echo.\r\n")
         append("set \"ADB_EXE=adb\"\r\n")
@@ -53,7 +53,7 @@ object VpnBypassScriptGenerator {
     fun generateUnixShell(port: Int): String = buildString {
         append("#!/usr/bin/env bash\n")
         append("set -e\n")
-        append("echo \"=== Mirsal VPN Bypass (USB ADB Tunnel) ===\"\n")
+        append("echo \"=== Fast VPN Bypass (USB ADB Tunnel) ===\"\n")
         append("if ! command -v adb >/dev/null 2>&1; then\n")
         append("  echo \"Error: adb not found. Install android-platform-tools first.\"\n")
         append("  exit 1\n")
@@ -104,7 +104,7 @@ object VpnBypassScriptGenerator {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, fileName)
-                putExtra(Intent.EXTRA_TEXT, "شغّل هذا الملف على الكمبيوتر لتجاوز الـ VPN وفتح مرسال فوراً عبر USB.")
+                putExtra(Intent.EXTRA_TEXT, "Run this script on your PC to bypass VPN and open Fast over USB.")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }

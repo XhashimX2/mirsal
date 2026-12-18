@@ -7,17 +7,27 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MirsalApp
 import com.example.apk.ApkInfo
+import com.example.cloud.CloudListenerService
+import com.example.cloud.CloudNotificationHelper
+import com.example.data.backup.BackupImportPromptState
+import com.example.data.backup.BackupManager
+import com.example.data.cloud.CloudSyncRepository
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.ChatSessionEntity
 import com.example.data.db.MessageSender
 import com.example.data.db.TransportMode
 import com.example.data.prefs.DevicePreferences
+import com.example.data.prefs.OptionalNavTab
 import com.example.data.repo.ChatRepository
 import com.example.network.DiscoveredPeer
 import com.example.network.LocalServerService
 import com.example.network.LocalServerState
 import com.example.network.NetworkSnapshot
+import com.example.network.SyncChangeItem
+import com.example.network.SyncFolderMapping
+import com.example.ui.components.ChatVisuals
+import com.example.ui.theme.AppAccentPalette
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +51,8 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
     private val networkMonitor = app.networkMonitor
     private val nsdManager = app.nsdManager
     private val httpServer = app.httpServer
+    private val folderSyncManager = app.folderSyncManager
+    private val backupManager = BackupManager(app, repository, preferences)
     val apkExporter = app.apkExporter
 
     private val _searchQuery = MutableStateFlow("")
@@ -75,9 +87,49 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
     val serverPort: StateFlow<Int> = preferences.serverPort
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 8080)
     val autoStartServer: StateFlow<Boolean> = preferences.autoStartServer
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     val themeMode: StateFlow<ThemeMode> = preferences.themeMode
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.SYSTEM)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.DARK)
+    val accentPalette: StateFlow<AppAccentPalette> = preferences.accentPalette
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppAccentPalette.OBSIDIAN_VIOLET)
+    val autoSplitLongMessages: StateFlow<Boolean> = preferences.autoSplitLongMessages
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val markdownEnabled: StateFlow<Boolean> = preferences.markdownEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val chatVisualsMap: StateFlow<Map<String, ChatVisuals>> = preferences.chatVisualsMap
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val syncFolders: StateFlow<List<SyncFolderMapping>> = folderSyncManager.foldersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val syncChanges: StateFlow<List<SyncChangeItem>> = folderSyncManager.changes
+
+    private val _backupImportPrompt = MutableStateFlow<BackupImportPromptState?>(null)
+    val backupImportPrompt: StateFlow<BackupImportPromptState?> = _backupImportPrompt.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    val notificationsEnabled: StateFlow<Boolean> = preferences.notificationsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val backgroundListenerEnabled: StateFlow<Boolean> = preferences.backgroundListenerEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val vibrationEnabled: StateFlow<Boolean> = preferences.vibrationEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val headsUpEnabled: StateFlow<Boolean> = preferences.headsUpEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val messageSoundUri: StateFlow<String?> = preferences.messageSoundUri
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val callRingtoneUri: StateFlow<String?> = preferences.callRingtoneUri
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val visibleOptionalTabs: StateFlow<Set<OptionalNavTab>> = preferences.visibleOptionalTabs
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            setOf(OptionalNavTab.CALLS, OptionalNavTab.DEVICES)
+        )
+
+    private val _deviceId = MutableStateFlow("dev_android")
+    val deviceId: StateFlow<String> = _deviceId.asStateFlow()
 
     val apkInfo: ApkInfo = apkExporter.getApkInfo()
 
@@ -86,13 +138,15 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
+            _deviceId.value = preferences.getOrCreateDeviceId()
+            // Local servers stay OFF by default unless user explicitly enabled autoStartServer
             val auto = preferences.autoStartServer.first()
             val port = preferences.serverPort.first()
             val name = preferences.deviceName.first()
             if (auto && !httpServer.state.value.isRunning) {
                 startServerInternal(port, name)
+                nsdManager.startDiscovery()
             }
-            nsdManager.startDiscovery()
         }
     }
 
@@ -121,6 +175,8 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
     fun startServer() {
         viewModelScope.launch {
             startServerInternal(serverPort.value, deviceName.value)
+            nsdManager.startDiscovery()
+            _uiMessages.tryEmit("Local transfer server started on port ${serverPort.value}")
         }
     }
 
@@ -129,7 +185,6 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
         runCatching {
             LocalServerService.start(app, port, name)
         }.onFailure {
-            // Fallback in-process start if background service start restriction applies
             httpServer.start(port, name)
             nsdManager.registerService(name, port)
         }
@@ -139,12 +194,14 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
         runCatching { LocalServerService.stop(app) }
         httpServer.stop()
         nsdManager.unregisterService()
+        nsdManager.stopDiscovery()
+        _uiMessages.tryEmit("Local transfer server stopped")
     }
 
     fun refreshNetworkAndScan() {
         networkMonitor.refresh()
         nsdManager.startDiscovery()
-        _uiMessages.tryEmit("تم تحديث واجهات الشبكة والبحث عن الأجهزة القريبة")
+        _uiMessages.tryEmit("Network interfaces refreshed and scanning nearby devices")
     }
 
     fun sendText(sessionId: String, text: String) {
@@ -165,7 +222,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
                 val replySessionId = "peer_remote_${myName.hashCode()}"
                 val res = nsdManager.sendTextToPeer(host, port, myName, clean, replySessionId)
                 if (res.isFailure) {
-                    _uiMessages.tryEmit("تم الحفظ محلياً، تعذر الوصول إلى الجهاز الآخر")
+                    _uiMessages.tryEmit("Saved locally, unable to reach peer device")
                 }
             }
         }
@@ -200,11 +257,48 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
                         targetSessionId = replySessionId
                     )
                     if (sendRes.isFailure) {
-                        _uiMessages.tryEmit("تم حفظ الملف، تعذر إرساله للجهاز الآخر")
+                        _uiMessages.tryEmit("Saved locally, failed to send file to peer")
                     }
                 }
             }.onFailure { err ->
-                _uiMessages.tryEmit(err.message ?: "تعذر إرفاق الملف")
+                _uiMessages.tryEmit(err.message ?: "Unable to attach file")
+            }
+        }
+    }
+
+    fun sendTextAsFile(sessionId: String, text: String, fileName: String, mimeType: String = "text/plain") {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            val myName = deviceName.value
+            val result = repository.sendTextAsFile(
+                sessionId = sessionId,
+                text = text,
+                fileName = fileName,
+                mimeType = mimeType,
+                sender = MessageSender.ME,
+                senderName = myName
+            )
+            result.onSuccess { msg ->
+                _uiMessages.tryEmit("Sent as file: ${msg.fileName ?: fileName}")
+                val session = repository.getSessionById(sessionId)
+                val host = session?.peerHost
+                val port = session?.peerPort
+                val file = msg.localFilePath?.let { File(it) }
+                if (session?.transportMode == TransportMode.PEER &&
+                    !host.isNullOrBlank() && port != null && file != null && file.exists()
+                ) {
+                    nsdManager.sendFileToPeer(
+                        host = host,
+                        port = port,
+                        senderName = myName,
+                        file = file,
+                        fileName = msg.fileName ?: fileName,
+                        mimeType = msg.mimeType ?: mimeType,
+                        targetSessionId = "peer_remote_${myName.hashCode()}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiMessages.tryEmit(err.message ?: "Unable to send text as file")
             }
         }
     }
@@ -219,7 +313,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
                 senderName = myName
             )
             res.onSuccess { msg ->
-                _uiMessages.tryEmit("تم تجهيز نسخة التطبيق APK في المحادثة")
+                _uiMessages.tryEmit("Fast APK package prepared in chat")
                 val session = repository.getSessionById(sessionId)
                 val host = session?.peerHost
                 val port = session?.peerPort
@@ -238,7 +332,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure {
-                _uiMessages.tryEmit("تعذر تجهيز ملف APK")
+                _uiMessages.tryEmit("Failed to prepare APK package")
             }
         }
     }
@@ -275,6 +369,14 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun editMessage(message: ChatMessageEntity, newText: String) {
+        viewModelScope.launch {
+            if (repository.editMessageText(message, newText)) {
+                _uiMessages.tryEmit("Message updated")
+            }
+        }
+    }
+
     fun deleteMessage(message: ChatMessageEntity) {
         viewModelScope.launch {
             repository.deleteMessage(message)
@@ -284,15 +386,15 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
     fun clearSessionHistory(sessionId: String) {
         viewModelScope.launch {
             repository.clearSessionHistory(sessionId)
-            _uiMessages.tryEmit("تم مسح سجل المحادثة")
+            _uiMessages.tryEmit("Local chat history cleared")
         }
     }
 
     fun saveToDownloads(message: ChatMessageEntity) {
         viewModelScope.launch {
             repository.saveFileToPublicDownloads(message)
-                .onSuccess { path -> _uiMessages.tryEmit("تم الحفظ في $path") }
-                .onFailure { err -> _uiMessages.tryEmit(err.message ?: "فشل حفظ الملف") }
+                .onSuccess { path -> _uiMessages.tryEmit("Saved to $path") }
+                .onFailure { err -> _uiMessages.tryEmit(err.message ?: "Failed to save file") }
         }
     }
 
@@ -300,10 +402,10 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             apkExporter.exportApkToUri(uri)
                 .onSuccess { bytes ->
-                    _uiMessages.tryEmit("تم تصدير التطبيق بنجاح (${ChatRepository.formatFileSize(bytes)})")
+                    _uiMessages.tryEmit("APK exported (${ChatRepository.formatFileSize(bytes)})")
                 }
                 .onFailure { err ->
-                    _uiMessages.tryEmit(err.message ?: "فشل تصدير ملف APK")
+                    _uiMessages.tryEmit(err.message ?: "Failed to export APK")
                 }
         }
     }
@@ -315,47 +417,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
                     onIntentReady(apkExporter.buildShareApkIntent(file))
                 }
                 .onFailure { err ->
-                    _uiMessages.tryEmit(err.message ?: "تعذر تجهيز ملف APK للمشاركة")
-                }
-        }
-    }
-
-    fun exportVpnBypassScriptToUri(uri: android.net.Uri, isWindows: Boolean) {
-        viewModelScope.launch {
-            val port = httpServer.state.value.port
-            val content = if (isWindows) {
-                com.example.network.VpnBypassScriptGenerator.generateWindowsBatch(port)
-            } else {
-                com.example.network.VpnBypassScriptGenerator.generateUnixShell(port)
-            }
-            com.example.network.VpnBypassScriptGenerator.saveScriptToUri(app, uri, content)
-                .onSuccess {
-                    val name = if (isWindows) "Mirsal-VPN-Bypass.bat" else "Mirsal-VPN-Bypass.sh"
-                    _uiMessages.tryEmit("تم حفظ أداة تخطي VPN ($name)")
-                }
-                .onFailure { err ->
-                    _uiMessages.tryEmit(err.message ?: "تعذر حفظ الملف")
-                }
-        }
-    }
-
-    fun shareVpnBypassScript(isWindows: Boolean, onIntentReady: (Intent) -> Unit) {
-        viewModelScope.launch {
-            val port = httpServer.state.value.port
-            val fileName = if (isWindows) {
-                com.example.network.VpnBypassScriptGenerator.windowsBatchFilename()
-            } else {
-                com.example.network.VpnBypassScriptGenerator.unixShellFilename()
-            }
-            val content = if (isWindows) {
-                com.example.network.VpnBypassScriptGenerator.generateWindowsBatch(port)
-            } else {
-                com.example.network.VpnBypassScriptGenerator.generateUnixShell(port)
-            }
-            com.example.network.VpnBypassScriptGenerator.buildShareScriptIntent(app, fileName, content)
-                .onSuccess(onIntentReady)
-                .onFailure { err ->
-                    _uiMessages.tryEmit(err.message ?: "تعذر تجهيز ملف التشغيل")
+                    _uiMessages.tryEmit(err.message ?: "Unable to share APK")
                 }
         }
     }
@@ -367,7 +429,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
             if (httpServer.state.value.isRunning) {
                 nsdManager.registerService(name, httpServer.state.value.port)
             }
-            _uiMessages.tryEmit("تم تحديث اسم الجهاز")
+            _uiMessages.tryEmit("Device name updated")
         }
     }
 
@@ -377,7 +439,7 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
             if (httpServer.state.value.isRunning) {
                 startServerInternal(port.coerceIn(1024, 65535), deviceName.value)
             }
-            _uiMessages.tryEmit("تم تحديث المنفذ إلى $port")
+            _uiMessages.tryEmit("Local server port updated to $port")
         }
     }
 
@@ -385,29 +447,241 @@ class MirsalViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { preferences.setThemeMode(mode) }
     }
 
+    fun updateAccentPalette(palette: AppAccentPalette) {
+        viewModelScope.launch { preferences.setAccentPalette(palette) }
+    }
+
+    fun updateAutoSplitLongMessages(enabled: Boolean) {
+        viewModelScope.launch { preferences.setAutoSplitLongMessages(enabled) }
+    }
+
+    fun updateMarkdownEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setMarkdownEnabled(enabled) }
+    }
+
+    fun updateChatVisual(chatId: String, visuals: ChatVisuals) {
+        viewModelScope.launch { preferences.setChatVisual(chatId, visuals) }
+    }
+
+    fun addSafSyncFolder(uri: Uri) {
+        viewModelScope.launch {
+            folderSyncManager.addSafFolder(uri)
+                .onSuccess { folder ->
+                    _uiMessages.tryEmit("Mapped sync folder: ${folder.friendlyPath}")
+                }
+                .onFailure { err ->
+                    _uiMessages.tryEmit(err.message ?: "Unable to map folder")
+                }
+        }
+    }
+
+    fun toggleSyncSubfolders(folderId: String, include: Boolean) {
+        viewModelScope.launch { folderSyncManager.setIncludeSubfolders(folderId, include) }
+    }
+
+    fun removeSyncFolder(folderId: String) {
+        viewModelScope.launch {
+            folderSyncManager.removeFolder(folderId)
+            _uiMessages.tryEmit("Removed sync folder mapping")
+        }
+    }
+
+    fun scanSyncFolder(folderId: String) {
+        viewModelScope.launch {
+            val found = folderSyncManager.scanFolderChanges(folderId)
+            if (found.isEmpty()) {
+                _uiMessages.tryEmit("No changes detected against baseline")
+            } else {
+                _uiMessages.tryEmit("Detected ${found.size} file change(s)")
+            }
+        }
+    }
+
+    fun acceptSyncBaseline(folderId: String) {
+        viewModelScope.launch {
+            folderSyncManager.acceptBaselineForFolder(folderId)
+            _uiMessages.tryEmit("Folder baseline saved")
+        }
+    }
+
+    fun resolveConflictKeepPhone(item: SyncChangeItem) {
+        viewModelScope.launch {
+            folderSyncManager.resolveConflictKeepPhoneBackup(item)
+                .onSuccess { _uiMessages.tryEmit("Restored phone copy of ${item.relativePath}") }
+                .onFailure { _uiMessages.tryEmit(it.message ?: "Failed to restore phone copy") }
+        }
+    }
+
+    fun resolveConflictKeepPc(item: SyncChangeItem) {
+        viewModelScope.launch {
+            folderSyncManager.resolveConflictKeepPcVersion(item)
+                .onSuccess { _uiMessages.tryEmit("Kept PC copy of ${item.relativePath}") }
+                .onFailure { _uiMessages.tryEmit(it.message ?: "Failed to update conflict") }
+        }
+    }
+
+    fun dismissSyncChange(itemId: String) {
+        viewModelScope.launch { folderSyncManager.dismissChangeItem(itemId) }
+    }
+
+    fun exportFullBackup(destUri: Uri, userId: String?) {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val cloudSnap = if (!userId.isNullOrBlank()) {
+                    CloudSyncRepository(app).fetchCloudBackupSnapshot(userId).getOrNull()
+                } else null
+                backupManager.exportBackupToZip(destUri, cloudSnap)
+                    .onSuccess { s ->
+                        val msg = "Backup exported (${s.localMessages} local msgs, ${s.cloudMessages} cloud msgs, ${s.localFiles} files)"
+                        _uiMessages.tryEmit(msg)
+                    }
+                    .onFailure { err ->
+                        _uiMessages.tryEmit(err.message ?: "Backup export failed")
+                    }
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun inspectBackupZip(srcUri: Uri) {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val repo = CloudSyncRepository(app)
+                backupManager.inspectAndRestoreLocal(srcUri, repo)
+                    .onSuccess { prompt ->
+                        if (prompt.cloudChats.isEmpty() && prompt.cloudMessages.isEmpty()) {
+                            _uiMessages.tryEmit(
+                                "Restored settings & ${prompt.localMessagesRestored} local message(s) (${prompt.localFilesRestored} files)"
+                            )
+                        } else {
+                            _backupImportPrompt.value = prompt
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiMessages.tryEmit(err.message ?: "Failed to import backup archive")
+                    }
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun confirmUploadRestoredCloud(userId: String?) {
+        val prompt = _backupImportPrompt.value ?: return
+        if (userId.isNullOrBlank()) {
+            _uiMessages.tryEmit("Sign in with Google first to upload cloud chats")
+            return
+        }
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            _backupImportPrompt.value = null
+            try {
+                val res = CloudSyncRepository(app).restoreCloudBackup(
+                    userId = userId,
+                    chats = prompt.cloudChats,
+                    messages = prompt.cloudMessages,
+                    fallbackDeviceName = deviceName.value
+                )
+                res.onSuccess { count ->
+                    _uiMessages.tryEmit("Restored local backup & synced $count cloud item(s)")
+                }.onFailure { err ->
+                    _uiMessages.tryEmit("Local restored, cloud upload failed: ${err.message}")
+                }
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun dismissBackupPrompt() {
+        val prompt = _backupImportPrompt.value
+        _backupImportPrompt.value = null
+        if (prompt != null) {
+            _uiMessages.tryEmit(
+                "Local settings & ${prompt.localMessagesRestored} message(s) restored (cloud skipped)"
+            )
+        }
+    }
+
     fun updateAutoStart(enabled: Boolean) {
         viewModelScope.launch { preferences.setAutoStartServer(enabled) }
+    }
+
+    fun updateNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setNotificationsEnabled(enabled) }
+    }
+
+    fun updateBackgroundListenerEnabled(enabled: Boolean, isSignedIn: Boolean) {
+        viewModelScope.launch {
+            preferences.setBackgroundListenerEnabled(enabled)
+            syncBackgroundListenerState(isSignedIn, enabled)
+        }
+    }
+
+    fun syncBackgroundListenerState(isSignedIn: Boolean, enabled: Boolean = backgroundListenerEnabled.value) {
+        if (isSignedIn && enabled && CloudNotificationHelper.hasNotificationPermission(app)) {
+            if (!CloudListenerService.isRunning) {
+                runCatching { CloudListenerService.start(app) }
+            }
+        } else {
+            if (CloudListenerService.isRunning) {
+                runCatching { CloudListenerService.stop(app) }
+            }
+        }
+    }
+
+    fun updateVibrationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setVibrationEnabled(enabled) }
+    }
+
+    fun updateHeadsUpEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setHeadsUpEnabled(enabled) }
+    }
+
+    fun updateMessageSoundUri(uri: String?) {
+        viewModelScope.launch {
+            preferences.setMessageSoundUri(uri)
+            _uiMessages.tryEmit("Message notification sound updated")
+        }
+    }
+
+    fun updateCallRingtoneUri(uri: String?) {
+        viewModelScope.launch {
+            preferences.setCallRingtoneUri(uri)
+            _uiMessages.tryEmit("Call ringtone updated")
+        }
+    }
+
+    fun updateOptionalTabVisible(tab: OptionalNavTab, visible: Boolean) {
+        viewModelScope.launch {
+            preferences.setOptionalTabVisible(tab, visible)
+        }
     }
 
     fun handleIncomingSharedUri(uri: Uri?, sharedText: String?) {
         viewModelScope.launch {
             if (uri != null) {
                 repository.saveIncomingOrOutgoingUri(
-                    sessionId = AppDatabase.SESSION_PC_PORTAL,
+                    sessionId = AppDatabase.SESSION_LOCAL_VAULT,
                     uri = uri,
                     sender = MessageSender.ME,
                     senderName = deviceName.value,
                     caption = sharedText.orEmpty()
                 )
-                _uiMessages.tryEmit("تمت إضافة الملف إلى بوابة الكمبيوتر")
+                _uiMessages.tryEmit("File added to Local Quick Vault")
             } else if (!sharedText.isNullOrBlank()) {
                 repository.sendTextMessage(
-                    sessionId = AppDatabase.SESSION_PC_PORTAL,
+                    sessionId = AppDatabase.SESSION_LOCAL_VAULT,
                     text = sharedText,
                     sender = MessageSender.ME,
                     senderName = deviceName.value
                 )
-                _uiMessages.tryEmit("تم حفظ النص في بوابة الكمبيوتر")
+                _uiMessages.tryEmit("Text saved to Local Quick Vault")
             }
         }
     }

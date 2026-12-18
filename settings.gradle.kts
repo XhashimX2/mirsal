@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Mirsal"
+rootProject.name = "Fast"
 
 include(":app")

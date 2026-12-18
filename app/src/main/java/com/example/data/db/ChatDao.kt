@@ -11,6 +11,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_sessions ORDER BY isPinned DESC, lastTimestamp DESC")
     fun observeAllSessions(): Flow<List<ChatSessionEntity>>
 
+    @Query("SELECT * FROM chat_sessions ORDER BY isPinned DESC, lastTimestamp DESC")
+    suspend fun getAllSessionsOnce(): List<ChatSessionEntity>
+
     @Query("SELECT * FROM chat_sessions WHERE id = :sessionId LIMIT 1")
     fun observeSession(sessionId: String): Flow<ChatSessionEntity?>
 
@@ -32,6 +35,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionId = :sessionId ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentMessages(sessionId: String, limit: Int = 100): List<ChatMessageEntity>
 
+    @Query("SELECT * FROM chat_messages ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllMessagesOnce(): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages WHERE id = :messageId LIMIT 1")
     suspend fun getMessageById(messageId: Long): ChatMessageEntity?
 
@@ -46,6 +52,9 @@ interface ChatDao {
 
     @Query("UPDATE chat_messages SET status = :status, transferSpeedBytesPerSec = :speedBps WHERE id = :messageId")
     suspend fun updateMessageStatus(messageId: Long, status: String, speedBps: Long)
+
+    @Query("UPDATE chat_messages SET textContent = :newText WHERE id = :messageId")
+    suspend fun updateMessageText(messageId: Long, newText: String)
 
     @Query("DELETE FROM chat_messages WHERE id = :messageId")
     suspend fun deleteMessageById(messageId: Long)
